@@ -153,8 +153,8 @@ export class PdfLibPDFService implements PDFService {
 
       const pdfBytes = await pdfDoc.save();
       return new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-    } catch (err: any) {
-      throw new PDFGenerationError(err.message || String(err), err);
+    } catch (err) {
+      throw new PDFGenerationError((err instanceof Error ? err.message : String(err)), err);
     }
   }
 

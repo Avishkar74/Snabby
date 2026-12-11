@@ -103,41 +103,28 @@ export const App: React.FC = () => {
 
   const [showOverwriteModal, setShowOverwriteModal] = useState(false);
   const [overwriteSessionName, setOverwriteSessionName] = useState('');
-  const [selectedCapture, setSelectedCapture] = useState<PagePreview | null>(null);
+  const [selectedCaptureId, setSelectedCaptureId] = useState<string | null>(null);
   const [editingPageId, setEditingPageId] = useState<PageId | null>(null);
-  const [manualActivated, setManualActivated] = useState(false);
+  const [manualActivated, setManualActivated] = useState(isActivatedGlobally);
+  const [prevActivatedGlobally, setPrevActivatedGlobally] = useState(isActivatedGlobally);
   const [panelOpen, setPanelOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   // Extension visibility is controlled by user activation toggle (action icon)
   const isActivated = manualActivated;
 
-  // Synchronize manual activation state from global active state
-  useEffect(() => {
-    if (isActivatedGlobally !== undefined) {
-      setManualActivated(isActivatedGlobally);
-    }
-  }, [isActivatedGlobally]);
+  // Synchronize manual activation state from global active state (adjust state during render)
+  if (isActivatedGlobally !== prevActivatedGlobally) {
+    setPrevActivatedGlobally(isActivatedGlobally);
+    setManualActivated(isActivatedGlobally);
+  }
 
   // Reset manual activation when session ends (becomes null) so Snabby closes cleanly on all tabs
   // Removed this effect: we want the floating mascot to REMAIN visible when a session is deleted or exported!
 
-  // Reset selected capture (lightbox) when panel is closed
-  useEffect(() => {
-    if (!panelOpen) {
-      setSelectedCapture(null);
-    }
-  }, [panelOpen]);
-
-  // Synchronize selectedCapture with captures array if captures updates (e.g. after edit or save)
-  useEffect(() => {
-    if (selectedCapture) {
-      const fresh = captures.find((c) => c.id === selectedCapture.id);
-      if (fresh && fresh !== selectedCapture) {
-        setSelectedCapture(fresh);
-      }
-    }
-  }, [captures, selectedCapture]);
+  // The lightbox always shows the latest version of the selected capture (e.g. after edit or save).
+  // The selection is cleared wherever the panel closes (closePanel, togglePanel, ACTIVATION_CHANGED).
+  const selectedCapture = selectedCaptureId ? captures.find((c) => c.id === selectedCaptureId) ?? null : null;
 
 
   // Panel ref for display/opacity control matching original openPanel/closePanel
@@ -151,22 +138,23 @@ export const App: React.FC = () => {
     requestAnimationFrame(() => {
       setToasts(prev => prev.map(t => t.id === id ? { ...t, visible: true } : t));
     });
-  }, []);
+  }, [setToasts]);
 
   const removeToast = useCallback((id: number) => {
     setToasts(prev => prev.map(t => t.id === id ? { ...t, visible: false } : t));
     setTimeout(() => {
       setToasts(prev => prev.filter(t => t.id !== id));
     }, 300);
-  }, []);
+  }, [setToasts]);
 
   // Listen for ACTIVATION_CHANGED from service worker
   useEffect(() => {
-    const unsub = messageBus.listen('ACTIVATION_CHANGED', (payload: any) => {
+    const unsub = messageBus.listen('ACTIVATION_CHANGED', (payload: { activated?: boolean } | undefined) => {
       const activeState = payload?.activated ?? false;
       setManualActivated(activeState);
       if (!activeState) {
         setPanelOpen(false);
+        setSelectedCaptureId(null);
       }
     });
     return () => { unsub(); };
@@ -184,7 +172,7 @@ export const App: React.FC = () => {
 
   // Listen for SHOW_TOAST from service worker
   useEffect(() => {
-    const unsub = messageBus.listen('SHOW_TOAST', (payload: any) => {
+    const unsub = messageBus.listen('SHOW_TOAST', (payload: { message?: string; variant?: ToastItem['variant'] } | undefined) => {
       showToast(payload?.message || 'Notification', payload?.variant || 'info');
     });
     return () => { unsub(); };
@@ -219,7 +207,7 @@ export const App: React.FC = () => {
   };
 
   const handleSelectCapture = (capture: PagePreview) => {
-    setSelectedCapture(capture);
+    setSelectedCaptureId(capture.id);
   };
 
   const handleEditCapture = (pageId: string) => {
@@ -227,7 +215,7 @@ export const App: React.FC = () => {
   };
 
   const handleCloseLightbox = () => {
-    setSelectedCapture(null);
+    setSelectedCaptureId(null);
   };
 
   const handleExportPdf = async (skipPendingOcr: boolean) => {
@@ -245,11 +233,14 @@ export const App: React.FC = () => {
   // Panel close matching original closePanel() — hide after transition
   const closePanel = useCallback(() => {
     setPanelOpen(false);
-  }, []);
+    setSelectedCaptureId(null);
+  }, [setPanelOpen, setSelectedCaptureId]);
 
+  // The lightbox only lives inside the panel, so any toggle starts with no selection.
   const togglePanel = useCallback(() => {
     setPanelOpen(prev => !prev);
-  }, []);
+    setSelectedCaptureId(null);
+  }, [setPanelOpen, setSelectedCaptureId]);
 
   if (!isActivated) {
     return (

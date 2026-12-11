@@ -1,10 +1,10 @@
-import { createWorker } from 'tesseract.js';
+import { createWorker, type Worker, type WorkerOptions } from 'tesseract.js';
 
 export class TesseractWorker {
-  private worker: any = null;
-  private initializingPromise: Promise<any> | null = null;
+  private worker: Worker | null = null;
+  private initializingPromise: Promise<Worker> | null = null;
 
-  private async getWorker(): Promise<any> {
+  private async getWorker(): Promise<Worker> {
     if (this.worker) {
       return this.worker;
     }
@@ -19,7 +19,7 @@ export class TesseractWorker {
 
         const isExtension = typeof chrome !== 'undefined' && chrome.runtime?.getURL;
 
-        const options: Record<string, any> = {
+        const options: Partial<WorkerOptions> & { gzip?: boolean } = {
           cacheMethod: 'none',
           gzip: false,
           workerBlobURL: false,
@@ -55,7 +55,7 @@ export class TesseractWorker {
         const msg = err instanceof Error
           ? (err.message || String(err))
           : (err != null ? String(err) : 'unknown initialization error');
-        throw new Error(`Tesseract initialization failed: ${msg}`);
+        throw new Error(`Tesseract initialization failed: ${msg}`, { cause: err });
       }
     })();
 
@@ -121,26 +121,6 @@ export class TesseractWorker {
         }
       }
 
-      // Fallback: if blocks was empty but result.data.words exists
-      if (mappedWords.length === 0 && Array.isArray(result.data?.words)) {
-        for (const word of result.data.words) {
-          if (word && word.text && word.bbox) {
-            const cleanText = String(word.text).trim();
-            if (cleanText) {
-              mappedWords.push({
-                text: cleanText,
-                confidence: typeof word.confidence === 'number' ? word.confidence : 0,
-                bbox: {
-                  x0: word.bbox.x0 || 0,
-                  y0: word.bbox.y0 || 0,
-                  x1: word.bbox.x1 || 0,
-                  y1: word.bbox.y1 || 0,
-                },
-              });
-            }
-          }
-        }
-      }
 
       console.log(`[TesseractWorker] Extracted ${mappedWords.length} words with bounding boxes.`);
 
@@ -153,7 +133,7 @@ export class TesseractWorker {
       const msg = err instanceof Error
         ? (err.message || String(err))
         : (err != null ? String(err) : 'unknown recognition error');
-      throw new Error(`Tesseract recognition failed: ${msg}`);
+      throw new Error(`Tesseract recognition failed: ${msg}`, { cause: err });
     }
   }
 

@@ -14,7 +14,7 @@ export class ChromeDownloadAdapter implements DownloadService {
       const chunkSize = 8192;
       for (let i = 0; i < len; i += chunkSize) {
         const slice = bytes.subarray(i, Math.min(i + chunkSize, len));
-        binaryString += String.fromCharCode.apply(null, slice as any);
+        binaryString += String.fromCharCode(...slice);
       }
       const base64 = btoa(binaryString);
 
@@ -41,11 +41,11 @@ export class ChromeDownloadAdapter implements DownloadService {
           }
         );
       });
-    } catch (err: any) {
+    } catch (err) {
       if (err instanceof DownloadFailedError) {
         throw err;
       }
-      throw new DownloadFailedError(err.message || String(err), err);
+      throw new DownloadFailedError((err instanceof Error ? err.message : String(err)), err);
     }
   }
 }

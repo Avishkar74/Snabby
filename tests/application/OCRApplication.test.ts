@@ -1,6 +1,5 @@
 import { describe, it } from 'vitest';
 import { RunOCR } from '../../src/application/ocr/RunOCR.ts';
-import { GetOCRResult } from '../../src/application/ocr/GetOCRResult.ts';
 import { CaptureScreenshot } from '../../src/application/capture/CaptureScreenshot.ts';
 import { OCRResult } from '../../src/domain/ocr/OCRResult.ts';
 import { OCRStatus } from '../../src/domain/ocr/ocr.types.ts';

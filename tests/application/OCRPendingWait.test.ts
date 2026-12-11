@@ -55,7 +55,7 @@ class MockOCRRepository {
 }
 
 class MockPDFService {
-  public async generate(session: Session, captures: Capture[]): Promise<Blob> {
+  public async generate(_session: Session, _captures: Capture[]): Promise<Blob> {
     return new Blob(['PDF Data'], { type: 'application/pdf' });
   }
 }
@@ -92,12 +92,6 @@ async function testOcrPendingWaitPolling() {
 
   console.log('✓ OCR Pending Wait Polling transitions and checks OCRRepository - PASS');
 }
-
-async function runAll() {
-  await testOcrPendingWaitPolling();
-  console.log('OCR Pending Wait tests completed successfully!');
-}
-
 
 describe('OCRPendingWait.test', () => {
   it('OcrPendingWaitPolling', async () => { await testOcrPendingWaitPolling(); });

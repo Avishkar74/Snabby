@@ -22,7 +22,7 @@ async function blobToDataURL(blob: Blob): Promise<string> {
   let binary = '';
   const chunk = 8192;
   for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk) as any);
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   const base64 = btoa(binary);
   return `data:${blob.type || 'image/png'};base64,${base64}`;

@@ -45,7 +45,7 @@ export class SavePageAnnotations {
       const blob = await res.blob();
       
       const sourceImageId = page.imageId || effectiveImageId;
-      const originalImageAsset = await this.imageRepository.findById(sourceImageId as string as any);
+      const originalImageAsset = await this.imageRepository.findById(sourceImageId);
       if (!originalImageAsset) {
         throw new Error('Original image asset not found');
       }
@@ -98,13 +98,13 @@ export class SavePageAnnotations {
       try {
         const elements = JSON.parse(rawJson);
         if (Array.isArray(elements)) {
-          elements.forEach((el: any) => {
+          elements.forEach((el: { type?: string; fileId?: string } | null) => {
             if (el && el.type === 'image' && el.fileId && el.fileId !== `img_${pageId}`) {
               set.add(el.fileId);
             }
           });
         }
-      } catch (e) {
+      } catch {
         // ignore parse error
       }
       return set;

@@ -1,1 +1,1 @@
-export const isNonEmptyString = (val: any): boolean => typeof val === 'string' && val.length > 0;
+export const isNonEmptyString = (val: unknown): boolean => typeof val === 'string' && val.length > 0;

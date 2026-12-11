@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Excalidraw, convertToExcalidrawElements } from '@excalidraw/excalidraw';
-import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types';
-import type { FileId } from '@excalidraw/excalidraw/element/types';
+import type { ExcalidrawImperativeAPI, BinaryFiles, BinaryFileData, DataURL } from '@excalidraw/excalidraw/types';
+import type { FileId, ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import { useMessageBus } from '../../../app/providers/MessageBusContext.tsx';
 import type { PageEditorProps } from '../types/pageEditor.types.ts';
 import { MascotLogo } from '../../../shared/components/MascotLogo.tsx';
@@ -16,6 +16,8 @@ interface PageImageData {
   mimeType: string;
   annotationData?: string | null;
   files?: Record<string, { id: string; dataURL: string; mimeType: string }>;
+  /** Set when the data arrives; used as the background file's `created` time. */
+  loadedAt?: number;
 }
 
 export const PageEditor: React.FC<PageEditorProps> = ({ pageId, onClose }) => {
@@ -28,7 +30,9 @@ export const PageEditor: React.FC<PageEditorProps> = ({ pageId, onClose }) => {
   
   // Track imageData in a ref so flushPendingSave has access to it synchronously
   const imageDataRef = useRef<PageImageData | null>(null);
-  imageDataRef.current = imageData;
+  useEffect(() => {
+    imageDataRef.current = imageData;
+  }, [imageData]);
 
   const excalidrawAPIRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const activePageIdRef = useRef<string | null>(pageId);
@@ -78,7 +82,7 @@ export const PageEditor: React.FC<PageEditorProps> = ({ pageId, onClose }) => {
               annotationData,
               renderedImageData,
               files: liveFiles || undefined,
-            } as any);
+            });
           } catch (err) {
             console.error('[PageEditor] Failed to save page annotations & rendered image:', err);
           }
@@ -96,15 +100,15 @@ export const PageEditor: React.FC<PageEditorProps> = ({ pageId, onClose }) => {
     const fileId = `img_${imageData.pageId}` as FileId;
     const fileData = {
       id: fileId,
-      dataURL: imageData.dataUrl as any,
-      mimeType: imageData.mimeType as any,
-      created: Date.now(),
+      dataURL: imageData.dataUrl as DataURL,
+      mimeType: imageData.mimeType as BinaryFileData['mimeType'],
+      created: imageData.loadedAt ?? 0,
     };
 
     const screenshotElements = convertToExcalidrawElements([
       {
         type: 'image',
-        id: `image_${imageData.pageId}` as any,
+        id: `image_${imageData.pageId}`,
         x: 0,
         y: 0,
         width: imageData.width,
@@ -115,7 +119,7 @@ export const PageEditor: React.FC<PageEditorProps> = ({ pageId, onClose }) => {
       },
     ]);
 
-    let userElements: any[] = [];
+    let userElements: ExcalidrawElement[] = [];
     if (imageData.annotationData) {
       try {
         userElements = JSON.parse(imageData.annotationData);
@@ -124,16 +128,12 @@ export const PageEditor: React.FC<PageEditorProps> = ({ pageId, onClose }) => {
       }
     }
 
-    // Seed the last-saved ref so we don't immediately re-save on mount
-    lastSavedAnnotationDataRef.current = imageData.annotationData || null;
-    pendingAnnotationRef.current = null;
-
     return {
       elements: [...screenshotElements, ...userElements],
       files: {
         [fileId]: fileData,
         ...(imageData.files || {}),
-      } as any,
+      } as BinaryFiles,
       appState: { viewBackgroundColor: '#0e0e10' },
     };
   }, [imageData]);
@@ -154,7 +154,7 @@ export const PageEditor: React.FC<PageEditorProps> = ({ pageId, onClose }) => {
             viewportZoomFactor: 0.85,
             animate: false,
           });
-        } catch (e) {
+        } catch {
           // ignore if already unmounted
         }
       }, 50);
@@ -164,7 +164,7 @@ export const PageEditor: React.FC<PageEditorProps> = ({ pageId, onClose }) => {
 
   // ─── Debounced change handler – save user drawings ────────────────────────
   const handleChange = useCallback(
-    (elements: readonly any[]) => {
+    (elements: readonly ExcalidrawElement[]) => {
       const currentPageId = activePageIdRef.current;
       if (!currentPageId || !imageData || imageData.pageId !== currentPageId) return;
 
@@ -193,6 +193,7 @@ export const PageEditor: React.FC<PageEditorProps> = ({ pageId, onClose }) => {
     activePageIdRef.current = pageId;
 
     if (!pageId) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- reset must unmount Excalidraw before the next page loads
       setImageData(null);
       setLoading(false);
       setError(null);
@@ -214,20 +215,23 @@ export const PageEditor: React.FC<PageEditorProps> = ({ pageId, onClose }) => {
         }>({
           type: 'GET_PAGE_EDITOR_IMAGE',
           pageId,
-        } as any);
+        });
 
         if (cancelled || activePageIdRef.current !== pageId) return;
 
         if (response.success && response.data) {
-          setImageData(response.data);
+          // Seed the last-saved ref so we don't immediately re-save on mount
+          lastSavedAnnotationDataRef.current = response.data.annotationData || null;
+          pendingAnnotationRef.current = null;
+          setImageData({ ...response.data, loadedAt: Date.now() });
           setLoading(false);
         } else {
           setError(response.error?.message || 'Failed to load page screenshot');
           setLoading(false);
         }
-      } catch (err: any) {
+      } catch (err) {
         if (!cancelled && activePageIdRef.current === pageId) {
-          setError(err?.message || String(err));
+          setError((err instanceof Error ? err.message : String(err)));
           setLoading(false);
         }
       }
@@ -251,7 +255,7 @@ export const PageEditor: React.FC<PageEditorProps> = ({ pageId, onClose }) => {
       messageBus.request({
         type: 'GET_PAGE_OCR',
         pageId,
-      } as any).catch(() => {
+      }).catch(() => {
         // Ignore failures — this is a best-effort health check only.
       });
     }, 2000);

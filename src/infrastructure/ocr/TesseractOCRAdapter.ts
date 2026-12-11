@@ -1,10 +1,25 @@
 import type { OCRService } from '../../application/interfaces/services/OCRService.ts';
-import type { MessageBus } from '../../application/interfaces/messaging/MessageBus.ts';
+import type { MessageBus, ExtensionMessage } from '../../application/interfaces/messaging/MessageBus.ts';
 import { OCRResult } from '../../domain/ocr/OCRResult.ts';
 import { OCRStatus } from '../../domain/ocr/ocr.types.ts';
 import type { ImageAsset } from '../../domain/image/image.types.ts';
 import type { OCRWord } from '../../domain/ocr/ocr.types.ts';
 import type { CaptureId } from '../../domain/common/ids.ts';
+
+/** Shape of the offscreen document's reply to an `ocr` action. */
+interface OffscreenOcrResponse {
+  success?: boolean;
+  error?: string;
+  text?: string;
+  imageWidth?: number;
+  imageHeight?: number;
+  words?: Array<{
+    text?: string;
+    confidence?: number;
+    boundingBox?: { x?: number; y?: number; width?: number; height?: number };
+    bbox?: { x0?: number; y0?: number; x1?: number; y1?: number };
+  }>;
+}
 
 export class TesseractOCRAdapter implements OCRService {
   private readonly messageBus: MessageBus;
@@ -26,7 +41,7 @@ export class TesseractOCRAdapter implements OCRService {
       // === DIAGNOSTIC STEP 2: Send to offscreen document ===
       console.log('[TesseractOCRAdapter] Sending OCR request to offscreen document...');
       const t2 = Date.now();
-      const response = await this.messageBus.request<any>({
+      const response = await this.messageBus.request<OffscreenOcrResponse | undefined>({
         target: 'offscreen',
         action: 'ocr',
         dataUrl,
@@ -35,7 +50,7 @@ export class TesseractOCRAdapter implements OCRService {
         // re-deriving size from its own canvas decode.
         srcWidth: image.width,
         srcHeight: image.height
-      } as any);
+      } as ExtensionMessage);
       console.log(`[TesseractOCRAdapter] Offscreen response received in ${Date.now() - t2}ms:`, {
         success: response?.success,
         hasText: !!response?.text,
@@ -48,7 +63,7 @@ export class TesseractOCRAdapter implements OCRService {
       }
 
       // === DIAGNOSTIC STEP 3: Map results ===
-      const mappedWords: OCRWord[] = (response.words || []).map((w: any) => {
+      const mappedWords: OCRWord[] = (response.words || []).map((w) => {
         const x = typeof w.boundingBox?.x === 'number' ? w.boundingBox.x : (w.bbox?.x0 || 0);
         const y = typeof w.boundingBox?.y === 'number' ? w.boundingBox.y : (w.bbox?.y0 || 0);
         const width = typeof w.boundingBox?.width === 'number'
@@ -81,7 +96,7 @@ export class TesseractOCRAdapter implements OCRService {
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       console.error(`[TesseractOCRAdapter] OCR FAILED after ${Date.now() - startTime}ms:`, message);
-      throw new Error(`OCR service failure: ${message}`);
+      throw new Error(`OCR service failure: ${message}`, { cause: err });
     }
   }
 
@@ -98,7 +113,7 @@ export class TesseractOCRAdapter implements OCRService {
           let binary = '';
           for (let i = 0; i < bytes.length; i += chunk) {
             const slice = bytes.subarray(i, Math.min(i + chunk, bytes.length));
-            binary += String.fromCharCode.apply(null, slice as any);
+            binary += String.fromCharCode(...slice);
           }
           resolve(`data:${blob.type || 'image/png'};base64,${btoa(binary)}`);
         }).catch(reject);

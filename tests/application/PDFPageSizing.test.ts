@@ -79,14 +79,6 @@ function testOcrEdgeMappings() {
   console.log('✓ OCR Edge Bounding Box Mapping Calculations - PASS');
 }
 
-function runAll() {
-  testLandscapeSizing();
-  testPortraitSizing();
-  testOcrEdgeMappings();
-  console.log('All PDF Page Sizing and Coordinate Mapping calculations verified successfully!');
-}
-
-
 describe('PDFPageSizing.test', () => {
   it('LandscapeSizing', () => { testLandscapeSizing(); });
   it('PortraitSizing', () => { testPortraitSizing(); });

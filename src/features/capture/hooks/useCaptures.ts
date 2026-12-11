@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useMessageBus } from '../../../app/providers/MessageBusContext.tsx';
 
 export interface PagePreview {
@@ -19,22 +19,23 @@ export const useCaptures = () => {
   const [captureInProgress, setCaptureInProgress] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchCaptures = async () => {
+  const fetchCaptures = useCallback(async () => {
     try {
-      setError(null);
       const res = await messageBus.request<{ success: boolean; data: { pages: PagePreview[] } }>({
         type: 'GET_ALL_THUMBNAILS',
       });
       const sorted = [...res.data.pages].sort((a, b) => a.order - b.order);
       setCaptures(sorted);
-    } catch (err: any) {
-      setError(err.message || String(err));
+      setError(null);
+    } catch (err) {
+      setError((err instanceof Error ? err.message : String(err)));
     } finally {
       setLoading(false);
     }
-  };
+  }, [messageBus]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- async fetch: state is set after the await, not synchronously
     fetchCaptures();
 
     const unsubCapture = messageBus.listen('CAPTURE_COMPLETE', () => {
@@ -57,18 +58,18 @@ export const useCaptures = () => {
       unsubOcrFailed();
       unsubSessionUpdate();
     };
-  }, []);
+  }, [messageBus, fetchCaptures]);
 
   const triggerCapture = async (): Promise<void> => {
     try {
       setCaptureInProgress(true);
       setError(null);
-      await messageBus.request<any>({
+      await messageBus.request<unknown>({
         type: 'CAPTURE_REQUEST',
       });
       await fetchCaptures();
-    } catch (err: any) {
-      setError(err.message || String(err));
+    } catch (err) {
+      setError((err instanceof Error ? err.message : String(err)));
     } finally {
       setCaptureInProgress(false);
     }
@@ -80,10 +81,10 @@ export const useCaptures = () => {
       await messageBus.request<void>({
         type: 'DELETE_CAPTURE',
         captureId,
-      } as any);
+      });
       await fetchCaptures();
-    } catch (err: any) {
-      setError(err.message || String(err));
+    } catch (err) {
+      setError((err instanceof Error ? err.message : String(err)));
     }
   };
 
@@ -98,7 +99,7 @@ export const useCaptures = () => {
         type: 'CREATE_CUSTOM_PAGE',
         sessionId,
         index,
-      } as any);
+      });
 
       if (res && res.success && res.data?.page?.id) {
         await fetchCaptures();
@@ -108,8 +109,8 @@ export const useCaptures = () => {
         setError(res.error.message);
       }
       return null;
-    } catch (err: any) {
-      setError(err.message || String(err));
+    } catch (err) {
+      setError((err instanceof Error ? err.message : String(err)));
       return null;
     }
   };

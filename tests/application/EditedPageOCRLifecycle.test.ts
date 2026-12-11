@@ -1,14 +1,14 @@
 import { describe, it } from 'vitest';
 import { Page } from '../../src/domain/page/Page.ts';
-import { PageType, PageSource, ProcessingStatus } from '../../src/domain/page/page.types.ts';
+import { PageType, ProcessingStatus } from '../../src/domain/page/page.types.ts';
 import { RunOCR } from '../../src/application/ocr/RunOCR.ts';
 import { SavePageAnnotations } from '../../src/application/page/SavePageAnnotations.ts';
 import { OCRResult } from '../../src/domain/ocr/OCRResult.ts';
 import { OCRStatus } from '../../src/domain/ocr/ocr.types.ts';
 import type { ImageAsset } from '../../src/domain/image/image.types.ts';
 import type { PageId, ImageId, SessionId } from '../../src/domain/common/ids.ts';
-import { createPageId, createImageId } from '../../src/domain/common/ids.ts';
-import { PdfLibPDFService, resolveEffectiveImageId } from '../../src/infrastructure/pdf/PdfLibPDFService.ts';
+import { createPageId } from '../../src/domain/common/ids.ts';
+import { resolveEffectiveImageId } from '../../src/infrastructure/pdf/PdfLibPDFService.ts';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) {
@@ -201,7 +201,6 @@ async function runTests() {
   {
     console.log('Testing Test 2: Single-Flight Job Deduplication...');
     const pageRepo = new MockPageRepository();
-    const imageRepo = new MockImageRepository();
     const ocrRepo = new MockOCRRepository();
     const ocrService = new ControllableOCRService();
     ocrService.delayMs = 30; // simulate async work
@@ -326,7 +325,7 @@ async function runTests() {
     const ocrBPromise = runOCR.execute({ page, image: imageB });
 
     // Wait for both to settle
-    const [resultA, resultB] = await Promise.all([ocrAPromise, ocrBPromise]);
+    const [, resultB] = await Promise.all([ocrAPromise, ocrBPromise]);
 
     // Verify OCR B completed and persisted
     assert(resultB.processedImageId === imageB.id, 'OCR B finished with imageB');
@@ -355,8 +354,6 @@ async function runTests() {
     const pageRepo = new MockPageRepository();
     const imageRepo = new MockImageRepository();
     const ocrRepo = new MockOCRRepository();
-
-    const pdfService = new PdfLibPDFService(imageRepo as any, ocrRepo as any);
 
     const sessionId = 'session-pdf' as SessionId;
     const pageId = createPageId();

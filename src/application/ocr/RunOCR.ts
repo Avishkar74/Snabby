@@ -9,7 +9,8 @@ import { OCRStatus } from '../../domain/ocr/ocr.types.ts';
 
 export interface RunOCRInput {
   page?: Page;
-  capture?: any;
+  /** Legacy alias for `page`. */
+  capture?: Page;
   image: ImageAsset;
 }
 
@@ -90,7 +91,7 @@ export class RunOCR {
         const freshPage = await this.pageRepository.findById(currentPage.id);
         if (freshPage) {
           const freshEffectiveId =
-            freshPage.effectiveRenderedImageId ?? (freshPage as any).renderedImageId ?? freshPage.imageId;
+            freshPage.effectiveRenderedImageId ?? freshPage.renderedImageId ?? freshPage.imageId;
           if (freshEffectiveId && freshEffectiveId !== processedImageId) {
             console.warn(
               `[RunOCR] Discarding outdated OCR result for page ${currentPage.id}: image ${processedImageId} superseded by ${freshEffectiveId}`
@@ -144,7 +145,7 @@ export class RunOCR {
         try {
           const freshPage = await this.pageRepository.findById(currentPage.id);
           const freshEffectiveId =
-            freshPage?.effectiveRenderedImageId ?? (freshPage as any)?.renderedImageId ?? freshPage?.imageId;
+            freshPage?.effectiveRenderedImageId ?? freshPage?.renderedImageId ?? freshPage?.imageId;
           if (freshEffectiveId && freshEffectiveId !== processedImageId) {
             console.warn(`[RunOCR] Discarding failed OCR for superseded page ${currentPage.id}`);
             throw err;

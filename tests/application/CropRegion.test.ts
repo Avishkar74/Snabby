@@ -78,13 +78,6 @@ function testCropClamping() {
   console.log('✓ Image crop boundary clamping (out-of-bounds protection) - PASS');
 }
 
-function runAll() {
-  testDprConversions();
-  testCropClamping();
-  console.log('Crop region coordinate tests completed successfully!');
-}
-
-
 describe('CropRegion.test', () => {
   it('DprConversions', () => { testDprConversions(); });
   it('CropClamping', () => { testCropClamping(); });

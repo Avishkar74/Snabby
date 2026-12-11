@@ -4,6 +4,21 @@ import { exportToCanvas } from '@excalidraw/excalidraw';
 // This constant matches Excalidraw's internal DEFAULT_EXPORT_PADDING.
 const EXCALIDRAW_EXPORT_PADDING = 10;
 
+type ExportOptions = Parameters<typeof exportToCanvas>[0];
+
+/** The fields of a serialized Excalidraw element this module reads. */
+interface SceneElement {
+  id?: string;
+  type?: string;
+  isDeleted?: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  strokeWidth?: number;
+  points?: [number, number][];
+}
+
 interface Bounds {
   minX: number;
   minY: number;
@@ -16,7 +31,7 @@ interface Bounds {
  * Correctly accounts for points arrays (freedraw/line/arrow), stroke widths,
  * element dimensions, and user-uploaded image elements.
  */
-function getElementsBounds(elements: any[], bgImageElementId?: string): Bounds {
+function getElementsBounds(elements: SceneElement[], bgImageElementId?: string): Bounds {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -96,11 +111,11 @@ export async function renderBoundedPageImage(
   originalHeight: number,
   mimeType: string,
   annotationData: string,
-  files?: Record<string, any> | null,
+  files?: ExportOptions['files'],
   bgImageElementId?: string
 ): Promise<string> {
-  const allElements = JSON.parse(annotationData || '[]');
-  const userElements = allElements.filter((el: any) => {
+  const allElements: (SceneElement | null)[] = JSON.parse(annotationData || '[]');
+  const userElements = allElements.filter((el): el is SceneElement => {
     if (!el || el.isDeleted) return false;
     if (bgImageElementId && el.id === bgImageElementId) return false;
     return true;
@@ -110,20 +125,20 @@ export async function renderBoundedPageImage(
     return originalImageDataUrl;
   }
 
-  return new Promise(async (resolve, reject) => {
-    try {
-      // 1. Export ONLY the user-drawn elements to a transparent canvas via Excalidraw's API.
-      const excalidrawCanvas = await exportToCanvas({
-        elements: userElements,
-        appState: {
-          exportBackground: false,
-          viewBackgroundColor: 'transparent',
-          exportWithDarkMode: true,
-          theme: 'dark',
-        },
-        files: files || null,
-      });
+  // 1. Export ONLY the user-drawn elements to a transparent canvas via Excalidraw's API.
+  const excalidrawCanvas = await exportToCanvas({
+    elements: userElements as unknown as ExportOptions['elements'],
+    appState: {
+      exportBackground: false,
+      viewBackgroundColor: 'transparent',
+      exportWithDarkMode: true,
+      theme: 'dark',
+    },
+    files: files || null,
+  });
 
+  return new Promise((resolve, reject) => {
+    try {
       // 2. Calculate the exact bounding box of the user-drawn elements (in scene coordinates).
       const bounds = getElementsBounds(userElements, bgImageElementId);
 

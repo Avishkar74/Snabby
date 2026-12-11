@@ -17,7 +17,7 @@ export class IndexedDBOCRRepository implements OCRRepository {
 
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(new DatabaseError('OCRRepository.save: Failed to put record', tx.error));
-      } catch (err: any) {
+      } catch (err) {
         reject(new DatabaseError('OCRRepository.save: Synchronous error occurred during save', err));
       }
     });
@@ -36,7 +36,7 @@ export class IndexedDBOCRRepository implements OCRRepository {
           resolve(record ? OCRMapper.toDomain(record) : null);
         };
         request.onerror = () => reject(new DatabaseError(`OCRRepository.findByCaptureId: Failed to get record by captureId ${captureId}`, request.error));
-      } catch (err: any) {
+      } catch (err) {
         reject(new DatabaseError(`OCRRepository.findByCaptureId: Synchronous error occurred for captureId ${captureId}`, err));
       }
     });
@@ -52,7 +52,7 @@ export class IndexedDBOCRRepository implements OCRRepository {
 
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(new DatabaseError(`OCRRepository.delete: Failed to delete record by captureId ${captureId}`, tx.error));
-      } catch (err: any) {
+      } catch (err) {
         reject(new DatabaseError(`OCRRepository.delete: Synchronous error occurred for captureId ${captureId}`, err));
       }
     });

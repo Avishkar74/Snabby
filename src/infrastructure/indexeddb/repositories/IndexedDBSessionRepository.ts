@@ -17,7 +17,7 @@ export class IndexedDBSessionRepository implements SessionRepository {
 
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(new DatabaseError('SessionRepository.save: Failed to put record', tx.error));
-      } catch (err: any) {
+      } catch (err) {
         reject(new DatabaseError('SessionRepository.save: Synchronous error occurred during save', err));
       }
     });
@@ -36,7 +36,7 @@ export class IndexedDBSessionRepository implements SessionRepository {
           resolve(record ? SessionMapper.toDomain(record) : null);
         };
         request.onerror = () => reject(new DatabaseError(`SessionRepository.findById: Failed to get record by ID ${id}`, request.error));
-      } catch (err: any) {
+      } catch (err) {
         reject(new DatabaseError(`SessionRepository.findById: Synchronous error occurred for ID ${id}`, err));
       }
     });
@@ -55,7 +55,7 @@ export class IndexedDBSessionRepository implements SessionRepository {
           resolve(records.map(SessionMapper.toDomain));
         };
         request.onerror = () => reject(new DatabaseError('SessionRepository.findAll: Failed to retrieve all records', request.error));
-      } catch (err: any) {
+      } catch (err) {
         reject(new DatabaseError('SessionRepository.findAll: Synchronous error occurred during query', err));
       }
     });
@@ -65,7 +65,7 @@ export class IndexedDBSessionRepository implements SessionRepository {
     const db = await dbManager.getDb();
 
     // 1. Retrieve all captures associated with this session to find imageIds
-    const captures = await new Promise<any[]>((resolve, reject) => {
+    const captures = await new Promise<Array<{ id: string; imageId?: string; renderedImageId?: string; annotationData?: string | null }>>((resolve, reject) => {
       try {
         const tx = db.transaction('captures', 'readonly');
         const store = tx.objectStore('captures');
@@ -74,7 +74,7 @@ export class IndexedDBSessionRepository implements SessionRepository {
 
         request.onsuccess = () => resolve(request.result || []);
         request.onerror = () => reject(new DatabaseError(`SessionRepository.delete: Failed to query captures for session ID ${id}`, request.error));
-      } catch (err: any) {
+      } catch (err) {
         reject(new DatabaseError(`SessionRepository.delete: Synchronous error querying captures for session ID ${id}`, err));
       }
     });
@@ -85,6 +85,19 @@ export class IndexedDBSessionRepository implements SessionRepository {
       if (c.imageId) imageIds.add(c.imageId);
       if (c.renderedImageId && c.renderedImageId !== c.imageId) {
         imageIds.add(c.renderedImageId);
+      }
+      // Images inserted in the page editor are stored as their own assets.
+      if (c.annotationData) {
+        try {
+          const elements = JSON.parse(c.annotationData);
+          if (Array.isArray(elements)) {
+            for (const el of elements) {
+              if (el && el.type === 'image' && el.fileId && el.fileId !== `img_${c.id}`) imageIds.add(el.fileId);
+            }
+          }
+        } catch {
+          // Malformed annotation JSON: no embedded images to collect.
+        }
       }
     });
 
@@ -117,7 +130,7 @@ export class IndexedDBSessionRepository implements SessionRepository {
 
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(new DatabaseError(`SessionRepository.delete: Failed to cascade delete session and related records for ID ${id}`, tx.error));
-      } catch (err: any) {
+      } catch (err) {
         reject(new DatabaseError(`SessionRepository.delete: Synchronous error during cascade delete for session ID ${id}`, err));
       }
     });

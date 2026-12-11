@@ -6,11 +6,10 @@ import type { CapturePersistenceService } from '../../src/application/interfaces
 import type { CaptureRepository } from '../../src/application/interfaces/repositories/CaptureRepository.ts';
 import { Capture } from '../../src/domain/capture/Capture.ts';
 import type { ImageAsset } from '../../src/domain/image/image.types.ts';
-import { ValidationError } from '../../src/domain/common/errors.ts';
 import { CaptureError } from '../../src/application/capture/errors.ts';
 import { ImageProcessingError } from '../../src/application/capture/errors.ts';
 import { DatabaseError } from '../../src/infrastructure/indexeddb/database/DatabaseManager.ts';
-import type { CaptureSource, ProcessingStatus } from '../../src/domain/capture/capture.types.ts';
+import type { CaptureSource } from '../../src/domain/capture/capture.types.ts';
 import type { SessionId, CaptureId, ImageId } from '../../src/domain/common/ids.ts';
 
 function assert(condition: boolean, message: string) {

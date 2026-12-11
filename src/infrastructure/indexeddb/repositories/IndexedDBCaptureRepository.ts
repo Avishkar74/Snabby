@@ -17,7 +17,7 @@ export class IndexedDBCaptureRepository implements CaptureRepository {
 
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(new DatabaseError('CaptureRepository.save: Failed to put record', tx.error));
-      } catch (err: any) {
+      } catch (err) {
         reject(new DatabaseError('CaptureRepository.save: Synchronous error occurred during save', err));
       }
     });
@@ -36,7 +36,7 @@ export class IndexedDBCaptureRepository implements CaptureRepository {
           resolve(record ? CaptureMapper.toDomain(record) : null);
         };
         request.onerror = () => reject(new DatabaseError(`CaptureRepository.findById: Failed to get record by ID ${id}`, request.error));
-      } catch (err: any) {
+      } catch (err) {
         reject(new DatabaseError(`CaptureRepository.findById: Synchronous error occurred for ID ${id}`, err));
       }
     });
@@ -58,7 +58,7 @@ export class IndexedDBCaptureRepository implements CaptureRepository {
           resolve(records.map(CaptureMapper.toDomain));
         };
         request.onerror = () => reject(new DatabaseError(`CaptureRepository.findBySessionId: Failed to query captures by sessionId ${sessionId}`, request.error));
-      } catch (err: any) {
+      } catch (err) {
         reject(new DatabaseError(`CaptureRepository.findBySessionId: Synchronous error occurred during query for sessionId ${sessionId}`, err));
       }
     });
@@ -87,7 +87,7 @@ export class IndexedDBCaptureRepository implements CaptureRepository {
 
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(new DatabaseError(`CaptureRepository.delete: Failed to cascade delete capture and related records for ID ${id}`, tx.error));
-      } catch (err: any) {
+      } catch (err) {
         reject(new DatabaseError(`CaptureRepository.delete: Synchronous error during cascade delete for capture ID ${id}`, err));
       }
     });

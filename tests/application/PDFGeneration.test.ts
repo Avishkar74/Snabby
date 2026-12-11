@@ -1,6 +1,5 @@
 import { describe, it } from 'vitest';
 import { CoordinateMapper } from '../../src/infrastructure/pdf/coordinate/CoordinateMapper.ts';
-import { GeneratePDF } from '../../src/application/pdf/GeneratePDF.ts';
 import { DownloadPDF } from '../../src/application/pdf/DownloadPDF.ts';
 import { PdfLibPDFService } from '../../src/infrastructure/pdf/PdfLibPDFService.ts';
 import { OCRStatus } from '../../src/domain/ocr/ocr.types.ts';
@@ -60,7 +59,7 @@ class MockImageRepository {
   public async findById(id: ImageId): Promise<ImageAsset | null> {
     return this.images.get(id) || null;
   }
-  public async delete(id: ImageId): Promise<void> {}
+  public async delete(_id: ImageId): Promise<void> {}
 }
 
 class MockOCRRepository {
@@ -71,7 +70,7 @@ class MockOCRRepository {
   public async findByCaptureId(captureId: CaptureId): Promise<OCRResult | null> {
     return this.ocr.get(captureId) || null;
   }
-  public async delete(captureId: CaptureId): Promise<void> {}
+  public async delete(_captureId: CaptureId): Promise<void> {}
 }
 
 async function testPdfGenerationAndUsecase(): Promise<void> {
@@ -174,19 +173,8 @@ async function testDownloadUsecase(): Promise<void> {
 }
 
 // Execute tests
-async function runAll() {
-  try {
-    testCoordinateMapper();
-    await testPdfGenerationAndUsecase();
-    await testDownloadUsecase();
-    console.log('All Snabby PDF Integration tests passed successfully!');
-  } catch (err: any) {
-    console.error('Test execution failed:', err);
-    process.exit(1);
-  }
-}
-
-
 describe('PDFGeneration.test', () => {
   it('CoordinateMapper', () => { testCoordinateMapper(); });
+  it('PdfGenerationAndUsecase', testPdfGenerationAndUsecase);
+  it('DownloadUsecase', testDownloadUsecase);
 });

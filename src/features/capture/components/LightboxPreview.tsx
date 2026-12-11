@@ -32,8 +32,12 @@ export const LightboxPreview: React.FC<LightboxPreviewProps> = ({
   onEditPage,
 }) => {
   const messageBus = useMessageBus();
-  const [ocrData, setOcrData] = useState<OCRResultData | null>(null);
-  const [currentRenderedImageId, setCurrentRenderedImageId] = useState<string | null>(null);
+  // OCR state is keyed by page so a previous page's text layer can never show over a new image.
+  const [ocrState, setOcrState] = useState<{
+    pageId: string;
+    ocr: OCRResultData | null;
+    renderedImageId: string | null;
+  } | null>(null);
   const [renderedRect, setRenderedRect] = useState<RenderedImageRect | null>(null);
 
   const imgRef = useRef<HTMLImageElement>(null);
@@ -41,6 +45,11 @@ export const LightboxPreview: React.FC<LightboxPreviewProps> = ({
 
   const currentIndex = capture ? captures.findIndex((c) => c.id === capture.id) : -1;
   const currentCapture = (currentIndex >= 0 ? captures[currentIndex] : null) ?? capture;
+  const currentCaptureId = currentCapture?.id;
+  const currentImageUrl = currentCapture?.imageUrl;
+  const pageOcr = isOpen && ocrState && ocrState.pageId === currentCaptureId ? ocrState : null;
+  const ocrData = pageOcr?.ocr ?? null;
+  const currentRenderedImageId = pageOcr?.renderedImageId ?? null;
 
   const handlePrev = useCallback(() => {
     if (currentIndex > 0) {
@@ -72,18 +81,19 @@ export const LightboxPreview: React.FC<LightboxPreviewProps> = ({
       }>({
         type: 'GET_PAGE_OCR',
         pageId,
-      } as any);
+      });
 
       if (res && res.success && res.data) {
-        setOcrData(res.data.ocrResult || null);
-        setCurrentRenderedImageId(res.data.currentRenderedImageId || null);
+        setOcrState({
+          pageId,
+          ocr: res.data.ocrResult || null,
+          renderedImageId: res.data.currentRenderedImageId || null,
+        });
       } else {
-        setOcrData(null);
-        setCurrentRenderedImageId(null);
+        setOcrState({ pageId, ocr: null, renderedImageId: null });
       }
     } catch {
-      setOcrData(null);
-      setCurrentRenderedImageId(null);
+      setOcrState({ pageId, ocr: null, renderedImageId: null });
     }
   }, [messageBus]);
 
@@ -112,30 +122,26 @@ export const LightboxPreview: React.FC<LightboxPreviewProps> = ({
 
   // Query OCR on open / page change, and react to OCR_COMPLETED and SESSION_UPDATED broadcasts
   useEffect(() => {
-    if (!isOpen || !currentCapture) {
-      setOcrData(null);
-      setCurrentRenderedImageId(null);
-      setRenderedRect(null);
-      return;
-    }
+    if (!isOpen || !currentCaptureId) return;
 
-    fetchOcr(currentCapture.id);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- async fetch: state is set after the await, not synchronously
+    fetchOcr(currentCaptureId);
 
-    const unsubOcrCompleted = messageBus.listen('OCR_COMPLETED', (payload: any) => {
-      if (!payload || payload.pageId === currentCapture.id || payload.captureId === currentCapture.id) {
-        fetchOcr(currentCapture.id);
+    const unsubOcrCompleted = messageBus.listen('OCR_COMPLETED', (payload: { pageId?: string; captureId?: string } | undefined) => {
+      if (!payload || payload.pageId === currentCaptureId || payload.captureId === currentCaptureId) {
+        fetchOcr(currentCaptureId);
       }
     });
 
     const unsubSessionUpdated = messageBus.listen('SESSION_UPDATED', () => {
-      fetchOcr(currentCapture.id);
+      fetchOcr(currentCaptureId);
     });
 
     return () => {
       unsubOcrCompleted();
       unsubSessionUpdated();
     };
-  }, [isOpen, currentCapture?.id, fetchOcr, messageBus]);
+  }, [isOpen, currentCaptureId, fetchOcr, messageBus]);
 
   // Exact measurement of the visible rendered <img> element via getBoundingClientRect()
   const updateRenderedRect = useCallback(() => {
@@ -158,7 +164,7 @@ export const LightboxPreview: React.FC<LightboxPreviewProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!isOpen || !capture) return;
+    if (!isOpen || !currentImageUrl) return;
 
     updateRenderedRect();
 
@@ -182,7 +188,7 @@ export const LightboxPreview: React.FC<LightboxPreviewProps> = ({
       if (observer) observer.disconnect();
       window.removeEventListener('resize', updateRenderedRect);
     };
-  }, [isOpen, currentCapture?.imageUrl, updateRenderedRect]);
+  }, [isOpen, currentImageUrl, updateRenderedRect]);
 
   if (!isOpen || !currentCapture) {
     return null;

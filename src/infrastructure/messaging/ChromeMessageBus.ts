@@ -34,14 +34,14 @@ export class ChromeMessageBus implements MessageBus {
       const response = await chrome.runtime.sendMessage(msg);
 
       if (response && typeof response === 'object' && 'success' in response && response.success === false) {
-        const errorObj = (response as any).error;
-        throw new Error(errorObj?.message || errorObj || 'Message request failed');
+        const errorObj = (response as { error?: { message?: string } | string }).error;
+        throw new Error((typeof errorObj === 'object' ? errorObj?.message : errorObj) || 'Message request failed');
       }
 
       return response as TResponse;
     } catch (err: unknown) {
       const messageStr = err instanceof Error ? err.message : String(err);
-      throw new Error(`Chrome message request failed: ${messageStr}`);
+      throw new Error(`Chrome message request failed: ${messageStr}`, { cause: err });
     }
   }
 
@@ -52,17 +52,17 @@ export class ChromeMessageBus implements MessageBus {
     }
 
     const listener = (
-      message: any,
+      message: unknown,
       sender: chrome.runtime.MessageSender,
-      sendResponse: (response: any) => void
+      sendResponse: (response: unknown) => void
     ) => {
       // Validate incoming message structure
       if (!MessageValidator.validate(message)) {
         return false;
       }
 
-      // Check if message type, action, or target matches (cast to any for union properties)
-      const msg = message as any;
+      // Check if message type, action, or target matches (read union properties loosely)
+      const msg = message as { type?: string; action?: string; target?: string; payload?: unknown };
       const matches = 
         msg.type === typeOrAction || 
         msg.action === typeOrAction || 

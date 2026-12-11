@@ -10,7 +10,7 @@ console.log('[Offscreen] Offscreen document script loaded and initialized.');
 // Suppress benign internal Tesseract WASM stderr notices like "Image too small to scale" or "Line cannot be recognized"
 if (typeof console !== 'undefined' && console.error) {
   const originalConsoleError = console.error.bind(console);
-  console.error = (...args: any[]) => {
+  console.error = (...args: unknown[]) => {
     const firstArg = typeof args[0] === 'string' ? args[0] : '';
     if (
       firstArg.includes('Image too small to scale') ||
@@ -38,7 +38,7 @@ interface PreprocessResult {
 }
 
 // Message handler for service worker requests
-chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   console.log('[Offscreen] Received message:', {
     action: message?.action,
     target: message?.target,

@@ -4,7 +4,7 @@ import { TesseractOCRAdapter } from '../../../src/infrastructure/ocr/TesseractOC
 import { OCRResult } from '../../../src/domain/ocr/OCRResult.ts';
 import { OCRStatus } from '../../../src/domain/ocr/ocr.types.ts';
 import type { ImageAsset } from '../../../src/domain/image/image.types.ts';
-import type { CaptureId, ImageId } from '../../../src/domain/common/ids.ts';
+import type { ImageId } from '../../../src/domain/common/ids.ts';
 
 function assert(condition: boolean, message: string) {
   if (!condition) {

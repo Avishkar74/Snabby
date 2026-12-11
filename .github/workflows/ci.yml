@@ -26,8 +26,5 @@ jobs:
       - name: Run the test suite
         run: npm test
 
-      # ESLint currently reports pre-existing violations across the source tree,
-      # so it runs for visibility without blocking the build.
-      - name: Lint (non-blocking)
-        continue-on-error: true
+      - name: Lint
         run: npm run lint
