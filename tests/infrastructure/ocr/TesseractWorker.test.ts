@@ -1,3 +1,4 @@
+import { describe, it } from 'vitest';
 import { TesseractWorker } from '../../../src/infrastructure/ocr/TesseractWorker.ts';
 
 function assert(condition: boolean, message: string) {
@@ -45,4 +46,7 @@ async function runTests() {
   console.log('All TesseractWorker unit tests passed successfully!');
 }
 
-runTests();
+
+describe('TesseractWorker.test', () => {
+  it('runs the suite', async () => { await runTests(); });
+});

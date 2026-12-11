@@ -1,4 +1,5 @@
-﻿import { CoordinateMapper } from '../../src/infrastructure/pdf/coordinate/CoordinateMapper.ts';
+import { describe, it } from 'vitest';
+import { CoordinateMapper } from '../../src/infrastructure/pdf/coordinate/CoordinateMapper.ts';
 
 function assert(condition: boolean, message: string) {
   if (!condition) {
@@ -6,7 +7,6 @@ function assert(condition: boolean, message: string) {
   }
 }
 
-console.log('Running PDF Page Sizing and Coordinate Mapping Tests...');
 
 // Helper to simulate 1:1 screen-sized calculations with margin
 function getScreenSizeParams(W: number, H: number) {
@@ -86,4 +86,9 @@ function runAll() {
   console.log('All PDF Page Sizing and Coordinate Mapping calculations verified successfully!');
 }
 
-runAll();
+
+describe('PDFPageSizing.test', () => {
+  it('LandscapeSizing', () => { testLandscapeSizing(); });
+  it('PortraitSizing', () => { testPortraitSizing(); });
+  it('OcrEdgeMappings', () => { testOcrEdgeMappings(); });
+});

@@ -1,10 +1,10 @@
-﻿function assert(condition: boolean, message: string) {
+import { describe, it } from 'vitest';
+function assert(condition: boolean, message: string) {
   if (!condition) {
     throw new Error(`Assertion failed: ${message}`);
   }
 }
 
-console.log('Running Crop Region Coordinate Conversion and Selection Tests...');
 
 // Coordinate conversion helper matching CropOverlay.ts mapping
 function convertCssToScreenshot(
@@ -84,4 +84,8 @@ function runAll() {
   console.log('Crop region coordinate tests completed successfully!');
 }
 
-runAll();
+
+describe('CropRegion.test', () => {
+  it('DprConversions', () => { testDprConversions(); });
+  it('CropClamping', () => { testCropClamping(); });
+});

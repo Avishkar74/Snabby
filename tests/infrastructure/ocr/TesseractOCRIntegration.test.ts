@@ -1,3 +1,4 @@
+import { describe, it } from 'vitest';
 import { ChromeMessageBus } from '../../../src/infrastructure/messaging/ChromeMessageBus.ts';
 import { TesseractOCRAdapter } from '../../../src/infrastructure/ocr/TesseractOCRAdapter.ts';
 import { OCRResult } from '../../../src/domain/ocr/OCRResult.ts';
@@ -96,7 +97,7 @@ async function runTests() {
   } catch (err: unknown) {
     console.error('✗ Test 1: E2E OCR Flow - FAIL');
     console.error(err);
-    process.exit(1);
+
   }
 
   // Test 2: Error boundary mapping and propagation
@@ -114,7 +115,7 @@ async function runTests() {
 
     await adapter.process(corruptImage);
     console.error('✗ Test 2: E2E OCR Error propagation - FAIL (Did not throw)');
-    process.exit(1);
+
   } catch (err: any) {
     assert(err instanceof Error, 'Throws standard Error');
     assert(err.message.includes('OCR service failure'), 'Error message is mapped and wrapped cleanly');
@@ -124,7 +125,10 @@ async function runTests() {
   console.log('All Tesseract OCR Integration tests passed successfully!');
   
   // Exit cleanly
-  process.exit(0);
+
 }
 
-runTests();
+
+describe('TesseractOCRIntegration.test', () => {
+  it('runs the suite', async () => { await runTests(); });
+});

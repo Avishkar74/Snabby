@@ -1,3 +1,4 @@
+import { describe, it } from 'vitest';
 import { CaptureScreenshot } from '../../src/application/capture/CaptureScreenshot.ts';
 import type { CaptureAdapter } from '../../src/application/interfaces/adapters/CaptureAdapter.ts';
 import type { ImageProcessor, ProcessedImage } from '../../src/application/interfaces/services/ImageProcessor.ts';
@@ -201,4 +202,7 @@ async function runTests() {
   console.log('All Snabby Capture Stage 3 Unit Tests passed successfully!');
 }
 
-runTests();
+
+describe('CaptureScreenshot.test', () => {
+  it('runs the suite', async () => { await runTests(); });
+});
