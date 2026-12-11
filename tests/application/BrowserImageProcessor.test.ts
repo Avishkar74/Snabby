@@ -1,3 +1,4 @@
+import { describe, it } from 'vitest';
 import { BrowserImageProcessor } from '../../src/infrastructure/image/BrowserImageProcessor.ts';
 import { ImageProcessingError } from '../../src/application/capture/errors.ts';
 
@@ -78,4 +79,7 @@ async function runTests() {
   console.log('All Image Processing tests passed successfully!');
 }
 
-runTests();
+
+describe('BrowserImageProcessor.test', () => {
+  it('runs the suite', async () => { await runTests(); });
+});

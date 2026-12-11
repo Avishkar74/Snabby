@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check and build the extension
+        run: npm run build
+
+      - name: Run the test suite
+        run: npm test
+
+      # ESLint currently reports pre-existing violations across the source tree,
+      # so it runs for visibility without blocking the build.
+      - name: Lint (non-blocking)
+        continue-on-error: true
+        run: npm run lint

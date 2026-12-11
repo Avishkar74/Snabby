@@ -1,5 +1,7 @@
 # <img src="public/icons/icon48.png" width="38" height="38" align="absmiddle" /> [Snabby — Chrome Extension](https://chromewebstore.google.com/detail/odjcldajjjnadphmbphpbpkhgfcilpie?utm_source=item-share-cb)
 
+[![CI](https://github.com/Avishkar74/Snabby/actions/workflows/ci.yml/badge.svg)](https://github.com/Avishkar74/Snabby/actions/workflows/ci.yml)
+
 **Snabby is a modern, lightweight Google Chrome extension designed for high-resolution web screenshot capture, interactive drag-to-crop selection, local offline OCR processing, and searchable PDF generation.**
 
 ---

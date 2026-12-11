@@ -1,4 +1,5 @@
-﻿import type { Session } from '../../src/domain/session/Session.ts';
+import { describe, it } from 'vitest';
+import type { Session } from '../../src/domain/session/Session.ts';
 import type { SessionId } from '../../src/domain/common/ids.ts';
 
 function assert(condition: boolean, message: string) {
@@ -7,7 +8,6 @@ function assert(condition: boolean, message: string) {
   }
 }
 
-console.log('Running Session Lifecycle After Download Tests...');
 
 class MockSessionRepository {
   public session: Session | null = {
@@ -125,4 +125,9 @@ async function runAll() {
   console.log('Session Lifecycle after download tests completed successfully!');
 }
 
-runAll();
+
+describe('SessionLifecycle.test', () => {
+  it('SuccessfulDownloadEndsSession', async () => { await testSuccessfulDownloadEndsSession(); });
+  it('FailedPdfGenerationPreservesSession', async () => { await testFailedPdfGenerationPreservesSession(); });
+  it('FailedDownloadPreservesSession', async () => { await testFailedDownloadPreservesSession(); });
+});

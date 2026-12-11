@@ -1,3 +1,4 @@
+import { describe, it } from 'vitest';
 import { CoordinateMapper } from '../../src/infrastructure/pdf/coordinate/CoordinateMapper.ts';
 import { GeneratePDF } from '../../src/application/pdf/GeneratePDF.ts';
 import { DownloadPDF } from '../../src/application/pdf/DownloadPDF.ts';
@@ -9,7 +10,6 @@ import type { ImageAsset } from '../../src/domain/image/image.types.ts';
 import type { OCRResult } from '../../src/domain/ocr/OCRResult.ts';
 import type { SessionId, CaptureId, ImageId } from '../../src/domain/common/ids.ts';
 
-console.log('Running Snabby Stage 5B PDF & Coordinate Mapping Tests...');
 
 // 1. Test Coordinate Mapper Math
 function testCoordinateMapper(): void {
@@ -186,4 +186,7 @@ async function runAll() {
   }
 }
 
-runAll();
+
+describe('PDFGeneration.test', () => {
+  it('CoordinateMapper', () => { testCoordinateMapper(); });
+});

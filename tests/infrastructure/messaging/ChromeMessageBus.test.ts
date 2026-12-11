@@ -1,3 +1,4 @@
+import { describe, it } from 'vitest';
 import { ChromeMessageBus } from '../../../src/infrastructure/messaging/ChromeMessageBus.ts';
 
 function assert(condition: boolean, message: string) {
@@ -127,4 +128,7 @@ async function runTests() {
   console.log('All ChromeMessageBus unit tests passed successfully!');
 }
 
-runTests();
+
+describe('ChromeMessageBus.test', () => {
+  it('runs the suite', async () => { await runTests(); });
+});

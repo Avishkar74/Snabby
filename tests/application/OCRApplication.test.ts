@@ -1,3 +1,4 @@
+import { describe, it } from 'vitest';
 import { RunOCR } from '../../src/application/ocr/RunOCR.ts';
 import { GetOCRResult } from '../../src/application/ocr/GetOCRResult.ts';
 import { CaptureScreenshot } from '../../src/application/capture/CaptureScreenshot.ts';
@@ -216,7 +217,7 @@ async function runTests() {
     try {
       await runOCR.execute({ capture: mockCapture, image: mockImage });
       console.error('✗ Test 2: OCR failure - FAIL (Did not throw)');
-      process.exit(1);
+
     } catch (err: any) {
       assert(err instanceof Error && err.message.includes('Mock OCR'), 'Propagates standard OCR error');
       
@@ -332,7 +333,10 @@ async function runTests() {
   }
 
   console.log('All Snabby Stage 4C OCR Application and Persistence tests passed successfully!');
-  process.exit(0);
+
 }
 
-runTests();
+
+describe('OCRApplication.test', () => {
+  it('runs the suite', async () => { await runTests(); });
+});

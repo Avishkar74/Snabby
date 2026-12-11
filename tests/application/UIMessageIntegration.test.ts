@@ -1,3 +1,4 @@
+import { describe, it } from 'vitest';
 import type { MessageBus, ExtensionMessage } from '../../src/application/interfaces/messaging/MessageBus.ts';
 
 function assert(condition: boolean, message: string) {
@@ -95,4 +96,7 @@ async function runTests() {
   console.log('All UI Message Integration tests passed!');
 }
 
-runTests();
+
+describe('UIMessageIntegration.test', () => {
+  it('runs the suite', async () => { await runTests(); });
+});

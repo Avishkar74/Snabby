@@ -1,4 +1,5 @@
-﻿import { GeneratePDF } from '../../src/application/pdf/GeneratePDF.ts';
+import { describe, it } from 'vitest';
+import { GeneratePDF } from '../../src/application/pdf/GeneratePDF.ts';
 import { OCRStatus } from '../../src/domain/ocr/ocr.types.ts';
 import type { Capture } from '../../src/domain/capture/Capture.ts';
 import type { Session } from '../../src/domain/session/Session.ts';
@@ -10,7 +11,6 @@ function assert(condition: boolean, message: string) {
   }
 }
 
-console.log('Running OCR Pending Wait (GeneratePDF Polling) Tests...');
 
 class MockSessionRepository {
   public async findById(id: SessionId): Promise<Session | null> {
@@ -98,4 +98,7 @@ async function runAll() {
   console.log('OCR Pending Wait tests completed successfully!');
 }
 
-runAll();
+
+describe('OCRPendingWait.test', () => {
+  it('OcrPendingWaitPolling', async () => { await testOcrPendingWaitPolling(); });
+});
