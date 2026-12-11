@@ -37,7 +37,7 @@ export const usePdfExporter = () => {
         type: 'EXPORT_PDF',
         filename,
         skipPendingOcr,
-      } as any);
+      });
 
       clearTimeout(transitionTimer);
       setExportStatus('completed');
@@ -45,8 +45,8 @@ export const usePdfExporter = () => {
       setTimeout(() => {
         setExportStatus('idle');
       }, 2500);
-    } catch (err: any) {
-      setError(err.message || String(err));
+    } catch (err) {
+      setError((err instanceof Error ? err.message : String(err)));
       setExportStatus('failed');
       setTimeout(() => {
         setExportStatus('idle');

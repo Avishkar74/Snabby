@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useMessageBus } from '../../../app/providers/MessageBusContext.tsx';
 import type { Session } from '../../../domain/session/Session.ts';
 
@@ -14,9 +14,9 @@ export const useSession = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchSession = async () => {
+  // `loading` starts true and only covers the first fetch; refreshes update in place.
+  const fetchSession = useCallback(async () => {
     try {
-      setLoading(true);
       const res = await messageBus.request<{ success: boolean; data: { session: Session | null; settings: Settings; isActivatedGlobally: boolean } }>({
         type: 'GET_SESSION',
       });
@@ -24,14 +24,15 @@ export const useSession = () => {
       setSettings(res.data.settings);
       setIsActivatedGlobally(res.data.isActivatedGlobally ?? false);
       setError(null);
-    } catch (err: any) {
-      setError(err.message || String(err));
+    } catch (err) {
+      setError((err instanceof Error ? err.message : String(err)));
     } finally {
       setLoading(false);
     }
-  };
+  }, [messageBus]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- async fetch: state is set after the await, not synchronously
     fetchSession();
 
     const unsubUpdate = messageBus.listen('SESSION_UPDATED', () => {
@@ -45,19 +46,19 @@ export const useSession = () => {
       unsubUpdate();
       unsubRestore();
     };
-  }, []);
+  }, [messageBus, fetchSession]);
 
   const startSession = async (name: string): Promise<boolean> => {
     try {
       setError(null);
-      const response = await messageBus.request<any>({
+      const response = await messageBus.request<{ data: { session: Session } }>({
         type: 'START_SESSION',
         name,
-      } as any);
+      });
       setSession(response.data.session);
       return true;
-    } catch (err: any) {
-      const msg = err.message || String(err);
+    } catch (err) {
+      const msg = (err instanceof Error ? err.message : String(err));
       if (msg.includes('SESSION_ACTIVE') || msg.toLowerCase().includes('already active')) {
         return false;
       }
@@ -69,13 +70,13 @@ export const useSession = () => {
   const confirmOverwrite = async (name: string): Promise<void> => {
     try {
       setError(null);
-      const response = await messageBus.request<any>({
+      const response = await messageBus.request<{ data: { session: Session } }>({
         type: 'CONFIRM_OVERWRITE',
         name,
-      } as any);
+      });
       setSession(response.data.session);
-    } catch (err: any) {
-      setError(err.message || String(err));
+    } catch (err) {
+      setError((err instanceof Error ? err.message : String(err)));
       throw err;
     }
   };
@@ -87,21 +88,21 @@ export const useSession = () => {
         type: 'END_SESSION',
       });
       setSession(null);
-    } catch (err: any) {
-      setError(err.message || String(err));
+    } catch (err) {
+      setError((err instanceof Error ? err.message : String(err)));
     }
   };
 
   const setCaptureMode = async (mode: 'VISIBLE' | 'REGION'): Promise<void> => {
     try {
       setError(null);
-      const response = await messageBus.request<any>({
+      const response = await messageBus.request<{ data: { mode: Settings['mode'] } }>({
         type: 'SET_CAPTURE_MODE',
         mode,
-      } as any);
+      });
       setSettings({ mode: response.data.mode });
-    } catch (err: any) {
-      setError(err.message || String(err));
+    } catch (err) {
+      setError((err instanceof Error ? err.message : String(err)));
     }
   };
 

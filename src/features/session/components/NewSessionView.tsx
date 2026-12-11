@@ -34,7 +34,7 @@ export const NewSessionView: React.FC<NewSessionViewProps> = ({
       if (!success) {
         onShowOverwriteConfirm(name.trim());
       }
-    } catch (err) {
+    } catch {
       // General error is already set in the hook state and displayed in the UI
     }
   };

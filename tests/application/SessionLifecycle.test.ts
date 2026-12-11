@@ -29,7 +29,7 @@ class MockSessionRepository {
 
 class MockGeneratePDF {
   public shouldFail = false;
-  public async execute(input: { sessionId: string; skipPendingOcr: boolean }): Promise<Blob> {
+  public async execute(_input: { sessionId: string; skipPendingOcr: boolean }): Promise<Blob> {
     if (this.shouldFail) {
       throw new Error('Mock PDF generation failed');
     }
@@ -117,14 +117,6 @@ async function testFailedDownloadPreservesSession() {
   assert(sessionRepo.session !== null, 'Session should remain intact if Download fails');
   console.log('✓ Failed Download preserves the session - PASS');
 }
-
-async function runAll() {
-  await testSuccessfulDownloadEndsSession();
-  await testFailedPdfGenerationPreservesSession();
-  await testFailedDownloadPreservesSession();
-  console.log('Session Lifecycle after download tests completed successfully!');
-}
-
 
 describe('SessionLifecycle.test', () => {
   it('SuccessfulDownloadEndsSession', async () => { await testSuccessfulDownloadEndsSession(); });

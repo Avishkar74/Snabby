@@ -11,6 +11,8 @@ export const MessageBusProvider: React.FC<{ bus: MessageBus; children: React.Rea
   );
 };
 
+// Provider and its hook belong together; fast refresh of this file is not needed.
+// eslint-disable-next-line react-refresh/only-export-components
 export const useMessageBus = (): MessageBus => {
   const context = useContext(MessageBusContext);
   if (!context) {

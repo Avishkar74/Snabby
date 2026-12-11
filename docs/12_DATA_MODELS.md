@@ -71,20 +71,52 @@ They can be retrieved using `sessionId`.
 
 ---
 
-# 4. Capture
 
-A capture represents one screenshot taken during a session.
+# 4. Page
+
+A page represents one page in a session, which can be a screenshot or a custom canvas.
 
 ```text
-Capture
-├── id
-├── sessionId
-├── order
-├── imageId
-├── source
-├── createdAt
-└── processing state
+Page
+├── id: PageId
+├── sessionId: SessionId
+├── type: PageType (SCREENSHOT | CUSTOM)
+├── imageId: ImageId | null        (Original raw screenshot asset ID)
+├── renderedImageId?: ImageId       (Rendered composite image asset ID)
+├── annotationData?: string | null  (Serialized Excalidraw element JSON)
+├── version: number                 (Increments on every annotation save)
+├── order: number                   (0-based page sequence order)
+├── source?: PageSource | null      (FULL_SCREEN | CROP_REGION)
+├── createdAt: Timestamp            (Creation epoch milliseconds)
+└── status: ProcessingStatus        (PENDING | PROCESSING | COMPLETED | FAILED)
 ```
+
+### Key Domain Invariants:
+1. **`effectiveRenderedImageId` Getter**:
+   ```typescript
+   public get effectiveRenderedImageId(): ImageId {
+     return (this.renderedImageId ?? this.imageId) as ImageId;
+   }
+   ```
+   Dynamically resolves the active visual image ID to use for visual display, preview overlays, and OCR processing. Prefers `renderedImageId` if present; falls back to original `imageId`.
+
+2. **`resolveEffectiveImageId(page)` Helper**:
+   In addition to the class getter, `resolveEffectiveImageId(page: Page | IPageProps): ImageId | undefined` is exported for consumer modules (such as PDF generation) to safely resolve effective image IDs across both `Page` class instances and plain deserialized objects where prototype getters may not be attached:
+   ```typescript
+   export function resolveEffectiveImageId(page: Page | IPageProps): ImageId | undefined {
+     if ('effectiveRenderedImageId' in page && typeof page.effectiveRenderedImageId === 'string' && page.effectiveRenderedImageId) {
+       return page.effectiveRenderedImageId;
+     }
+     return (page.renderedImageId ?? page.imageId) ?? undefined;
+   }
+   ```
+
+3. **Annotation Mutation (`updateAnnotations`)**:
+   Returns a new immutable `Page` instance with updated `annotationData`, updated `renderedImageId`, and `version` incremented by 1.
+
+4. **Page Type Validations**:
+   - `SCREENSHOT`: Must have non-null `imageId`.
+   - `CUSTOM`: Must have at least one of `imageId` or `renderedImageId`.
 
 Conceptually:
 
@@ -219,7 +251,7 @@ This is stored in a separate IndexedDB object store named `images`.
 
 # 9. OCRResult
 
-OCR represents text extracted from a specific image.
+OCR represents text extracted from a specific image version.
 
 ```text
 OCRResult
@@ -229,7 +261,8 @@ OCRResult
 ├── words
 ├── imageWidth
 ├── imageHeight
-└── errorDetails (optional — populated when status is FAILED)
+├── errorDetails (optional — populated when status is FAILED)
+└── processedImageId (optional — ImageId of the exact image version processed by OCR)
 ```
 
 Conceptually:
@@ -243,8 +276,22 @@ OCRResult {
     imageWidth: number
     imageHeight: number
     errorDetails?: string
+    processedImageId?: ImageId
 }
 ```
+
+### Relationship Between Image IDs and OCR Freshness:
+
+- **`page.imageId`**: Durable pointer to the raw unedited screenshot in `images`.
+- **`page.renderedImageId`**: Pointer to the latest flattened composited image (`screenshot + drawings + text + added images`) in `images`.
+- **`page.effectiveRenderedImageId`**: The active image to display (`renderedImageId ?? imageId`).
+- **`ocrResult.processedImageId`**: Records the exact image ID processed by the OCR job.
+
+**Strict Freshness Contract**:
+$$\text{ocrResult.processedImageId} === \text{page.effectiveRenderedImageId}$$
+- If a page has never been edited, `processedImageId === page.imageId`.
+- When annotations/images are saved, `page.effectiveRenderedImageId` switches to a new `renderedImageId`.
+- Prior to fresh OCR completing for that new image, `ocrResult.processedImageId !== page.effectiveRenderedImageId`. The existing OCR is strictly regarded as **stale** and rejected by both Lightbox Preview and PDF text layer generation.
 
 ---
 

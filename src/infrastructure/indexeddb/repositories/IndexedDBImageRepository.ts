@@ -17,7 +17,7 @@ export class IndexedDBImageRepository implements ImageRepository {
 
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(new DatabaseError('ImageRepository.save: Failed to put record', tx.error));
-      } catch (err: any) {
+      } catch (err) {
         reject(new DatabaseError('ImageRepository.save: Synchronous error occurred during save', err));
       }
     });
@@ -36,7 +36,7 @@ export class IndexedDBImageRepository implements ImageRepository {
           resolve(record ? ImageMapper.toDomain(record) : null);
         };
         request.onerror = () => reject(new DatabaseError(`ImageRepository.findById: Failed to get record by ID ${id}`, request.error));
-      } catch (err: any) {
+      } catch (err) {
         reject(new DatabaseError(`ImageRepository.findById: Synchronous error occurred for ID ${id}`, err));
       }
     });
@@ -52,7 +52,7 @@ export class IndexedDBImageRepository implements ImageRepository {
 
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(new DatabaseError(`ImageRepository.delete: Failed to delete record by ID ${id}`, tx.error));
-      } catch (err: any) {
+      } catch (err) {
         reject(new DatabaseError(`ImageRepository.delete: Synchronous error occurred for ID ${id}`, err));
       }
     });

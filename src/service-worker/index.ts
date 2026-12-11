@@ -1,8 +1,9 @@
-import { IndexedDBCaptureRepository } from '../infrastructure/indexeddb/repositories/IndexedDBCaptureRepository.ts';
+
 import { IndexedDBImageRepository } from '../infrastructure/indexeddb/repositories/IndexedDBImageRepository.ts';
 import { IndexedDBOCRRepository } from '../infrastructure/indexeddb/repositories/IndexedDBOCRRepository.ts';
 import { IndexedDBSessionRepository } from '../infrastructure/indexeddb/repositories/IndexedDBSessionRepository.ts';
-import { IndexedDBCapturePersistenceService } from '../infrastructure/indexeddb/services/IndexedDBCapturePersistenceService.ts';
+import { IndexedDBPageRepository } from '../infrastructure/indexeddb/repositories/IndexedDBPageRepository.ts';
+import { IndexedDBPagePersistenceService } from '../infrastructure/indexeddb/services/IndexedDBPagePersistenceService.ts';
 
 import { ChromeCaptureAdapter } from '../infrastructure/chrome/capture/ChromeCaptureAdapter.ts';
 import { BrowserImageProcessor } from '../infrastructure/image/BrowserImageProcessor.ts';
@@ -13,17 +14,21 @@ import { ChromeDownloadAdapter } from '../infrastructure/chrome/downloads/Chrome
 
 import { CreateSession } from '../application/session/CreateSession.ts';
 import { DeleteSession } from '../application/session/DeleteSession.ts';
-import { CaptureScreenshot } from '../application/capture/CaptureScreenshot.ts';
+import { CreateScreenshotPage } from '../application/page/CreateScreenshotPage.ts';
+import { CreateCustomPage } from '../application/page/CreateCustomPage.ts';
+import { GetPageEditorImage } from '../application/page/GetPageEditorImage.ts';
+import { SavePageAnnotations } from '../application/page/SavePageAnnotations.ts';
 import { RunOCR } from '../application/ocr/RunOCR.ts';
 import { GeneratePDF } from '../application/pdf/GeneratePDF.ts';
 import { DownloadPDF } from '../application/pdf/DownloadPDF.ts';
 import { OCRStatus } from '../domain/ocr/ocr.types.ts';
+import type { ImageId } from '../domain/common/ids.ts';
 
 console.log('[Service Worker] Initializing Snabby service worker...');
 
 // 1. Instantiate Repositories
 const sessionRepo = new IndexedDBSessionRepository();
-const captureRepo = new IndexedDBCaptureRepository();
+
 const ocrRepo = new IndexedDBOCRRepository();
 const imageRepo = new IndexedDBImageRepository();
 
@@ -31,17 +36,49 @@ const imageRepo = new IndexedDBImageRepository();
 const messageBus = new ChromeMessageBus();
 const captureAdapter = new ChromeCaptureAdapter();
 const imageProcessor = new BrowserImageProcessor();
-const persistenceService = new IndexedDBCapturePersistenceService();
 const ocrService = new TesseractOCRAdapter(messageBus);
 const pdfService = new PdfLibPDFService(imageRepo, ocrRepo);
 const downloadService = new ChromeDownloadAdapter();
 
-// 3. Instantiate Use Cases
+// 3. Instantiate Page Infrastructure
+const pageRepo = new IndexedDBPageRepository();
+const pagePersistenceService = new IndexedDBPagePersistenceService();
+
+// 4. Instantiate Use Cases
 const createSession = new CreateSession(sessionRepo);
 const deleteSession = new DeleteSession(sessionRepo);
-const runOCR = new RunOCR(ocrService, ocrRepo, captureRepo);
-const generatePDF = new GeneratePDF(sessionRepo, captureRepo, ocrRepo, pdfService);
+const getPageEditorImage = new GetPageEditorImage(pageRepo, imageRepo);
+const savePageAnnotations = new SavePageAnnotations(pageRepo, imageRepo);
+const createCustomPage = new CreateCustomPage(pagePersistenceService, pageRepo);
+// RunOCR uses PageRepository so it can update status on both Capture (via supertype) and Page
+const runOCR = new RunOCR(ocrService, ocrRepo, pageRepo);
+const generatePDF = new GeneratePDF(sessionRepo, pageRepo, ocrRepo, pdfService);
 const downloadPDF = new DownloadPDF(downloadService);
+// The active screenshot creation path. Triggers OCR asynchronously.
+export const createScreenshotPage = new CreateScreenshotPage(
+  captureAdapter,
+  imageProcessor,
+  pagePersistenceService,
+  pageRepo,
+  runOCR
+);
+
+let isActivatedGlobally = false;
+
+async function getStoredActivation(): Promise<boolean> {
+  try {
+    const res = (await chrome.storage.local.get(['isActivatedGlobally'])) as Record<string, unknown>;
+    if (typeof res?.isActivatedGlobally === 'boolean') {
+      isActivatedGlobally = res.isActivatedGlobally;
+    }
+    return isActivatedGlobally;
+  } catch {
+    return isActivatedGlobally;
+  }
+}
+
+// Warm up activation state on SW startup
+getStoredActivation().catch(() => {});
 
 let creatingOffscreenPromise: Promise<void> | null = null;
 
@@ -76,12 +113,12 @@ async function ensureOffscreenDocument(): Promise<void> {
       console.log('[Service Worker] Creating offscreen document for OCR...');
       await chrome.offscreen.createDocument({
         url: 'src/infrastructure/ocr/offscreen/offscreen.html',
-        reasons: ['WORKERS' as any],
+        reasons: ['WORKERS'],
         justification: 'Run Tesseract.js OCR text recognition on captured screenshots',
       });
       console.log('[Service Worker] Offscreen document created successfully.');
-    } catch (err: any) {
-      const msg = err?.message || String(err);
+    } catch (err) {
+      const msg = (err instanceof Error ? err.message : String(err));
       if (msg.includes('Only a single offscreen document may be created')) {
         console.log('[Service Worker] Offscreen document already exists.');
         return;
@@ -102,34 +139,46 @@ runOCR.execute = async (input) => {
   try {
     await ensureOffscreenDocument();
     const result = await originalRunOcrExecute(input);
-    console.log(`[Service Worker] OCR completed for capture ${input.capture.id}`);
-    broadcastMessage({
-      type: 'OCR_COMPLETED',
-      captureId: input.capture.id
-    });
-    return result;
-  } catch (err: any) {
-    console.warn(`[Service Worker] OCR failed for capture ${input.capture.id}:`, err);
-    broadcastMessage({
-      type: 'OCR_FAILED',
-      captureId: input.capture.id,
-      error: {
-        code: 'OCR_FAILED',
-        message: err.message || String(err),
-        operation: 'OCR'
+    const targetPage = input.page || input.capture;
+    const pageId = targetPage ? targetPage.id : undefined;
+
+    // Check if result is still fresh for the page before broadcasting OCR_COMPLETED
+    if (pageId && result.status === OCRStatus.COMPLETED) {
+      const latestPage = await pageRepo.findById(pageId);
+      const currentEffectiveId =
+        latestPage?.effectiveRenderedImageId ?? latestPage?.renderedImageId ?? latestPage?.imageId;
+      if (currentEffectiveId && currentEffectiveId === input.image.id) {
+        console.log(`[Service Worker] OCR completed for page ${pageId} (image ${input.image.id})`);
+        broadcastMessage({
+          type: 'OCR_COMPLETED',
+          pageId,
+          captureId: pageId,
+        });
+      } else {
+        console.log(
+          `[Service Worker] Suppressed OCR_COMPLETED broadcast for superseded image ${input.image.id} on page ${pageId}`
+        );
       }
-    });
+    }
+    return result;
+  } catch (err) {
+    const targetPage = input.page || input.capture;
+    const pageId = targetPage ? targetPage.id : undefined;
+    console.warn(`[Service Worker] OCR failed for page ${pageId}:`, err);
+    if (pageId) {
+      broadcastMessage({
+        type: 'OCR_FAILED',
+        captureId: pageId,
+        error: {
+          code: 'OCR_FAILED',
+          message: (err instanceof Error ? err.message : String(err)),
+          operation: 'OCR',
+        },
+      });
+    }
     throw err;
   }
 };
-
-const captureScreenshot = new CaptureScreenshot(
-  captureAdapter,
-  imageProcessor,
-  persistenceService,
-  captureRepo,
-  runOCR
-);
 
 // Settings Helper (stored in chrome.storage.local)
 interface Settings {
@@ -146,7 +195,7 @@ async function setSettings(settings: Settings): Promise<void> {
 }
 
 // Broadcast helper
-function broadcastMessage(message: any) {
+function broadcastMessage(message: Record<string, unknown>) {
   // Broadcast to other extension contexts (e.g. popups, options pages)
   chrome.runtime.sendMessage(message).catch((err) => {
     // Ignore errors when popup is closed
@@ -296,9 +345,20 @@ chrome.commands.onCommand.addListener(async (command) => {
       if (captureMode === 'CROP_REGION') {
         const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
         if (!activeTab?.id) {
-          console.error('[Service Worker] No active tab found for crop overlay.');
+          console.warn('[Service Worker] No active tab found for crop overlay.');
           return;
         }
+
+        if (activeTab.url && isSystemPage(activeTab.url)) {
+          console.warn('[Service Worker] Cannot inject crop overlay on Chrome system page:', activeTab.url);
+          broadcastMessage({
+            type: 'SHOW_TOAST',
+            message: 'Cannot capture Chrome system or Web Store pages.',
+            variant: 'warning'
+          });
+          return;
+        }
+
         try {
           // Inject CropOverlay and run it; returns CropRect or { cancelled: true }
           const [injectionResult] = await chrome.scripting.executeScript({
@@ -313,24 +373,29 @@ chrome.commands.onCommand.addListener(async (command) => {
           }
           captureAdapter.setCropRect(rect);
         } catch (err) {
-          console.error('[Service Worker] Failed to inject crop overlay:', err);
+          console.warn('[Service Worker] Failed to inject crop overlay:', err instanceof Error ? err.message : err);
+          broadcastMessage({
+            type: 'SHOW_TOAST',
+            message: 'Cannot capture this page.',
+            variant: 'error'
+          });
           return;
         }
       }
 
-      const result = await captureScreenshot.execute({
+      const result = await createScreenshotPage.execute({
         sessionId: session.id,
         captureMode,
       });
 
-      const captures = await captureRepo.findBySessionId(session.id);
+      const pages = await pageRepo.findBySessionId(session.id);
       broadcastMessage({
         type: 'CAPTURE_COMPLETE',
-        captureId: result.capture.id,
-        count: captures.length
+        captureId: result.page.id,
+        count: pages.length
       });
-    } catch (err: any) {
-      const errMsg = err?.message || String(err);
+    } catch (err) {
+      const errMsg = (err instanceof Error ? err.message : String(err));
       if (errMsg.includes('MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND')) {
         console.warn('[Service Worker] Shortcut capture ignored due to visible tab capture quota limit.');
       } else {
@@ -343,7 +408,8 @@ chrome.commands.onCommand.addListener(async (command) => {
 });
 
 // Message Router for React UI Commands
-chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
+// `message` is the untyped Chrome boundary (typed `any` by @types/chrome); each case reads its own fields.
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // Ignore messages from offscreen targeted specifically for offscreen
   if (message && message.target === 'offscreen') {
     return false;
@@ -358,12 +424,14 @@ chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
         case 'GET_SESSION': {
           const sessions = await sessionRepo.findAll();
           const settings = await getSettings();
+          const activeState = await getStoredActivation();
+
           return {
             success: true,
             data: {
               session: sessions[0] || null,
               settings,
-              isActivatedGlobally
+              isActivatedGlobally: activeState
             }
           };
         }
@@ -415,7 +483,26 @@ chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
           };
         }
         case 'DELETE_CAPTURE': {
-          await captureRepo.delete(message.captureId);
+          const pageToDelete = await pageRepo.findById(message.captureId);
+          if (pageToDelete) {
+            if (pageToDelete.imageId) await imageRepo.delete(pageToDelete.imageId).catch(() => {});
+            if (pageToDelete.renderedImageId) await imageRepo.delete(pageToDelete.renderedImageId).catch(() => {});
+            if (pageToDelete.annotationData) {
+              try {
+                const elements = JSON.parse(pageToDelete.annotationData);
+                if (Array.isArray(elements)) {
+                  for (const el of elements) {
+                    if (el && el.type === 'image' && el.fileId && el.fileId !== `img_${pageToDelete.id}`) {
+                      await imageRepo.delete(el.fileId as ImageId).catch(() => {});
+                    }
+                  }
+                }
+              } catch {
+                // Malformed annotation JSON: no embedded images to clean up.
+              }
+            }
+            await pageRepo.delete(pageToDelete.id);
+          }
           broadcastMessage({ type: 'SESSION_UPDATED' });
           return { success: true };
         }
@@ -424,21 +511,25 @@ chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
           if (sessions.length === 0) {
             return {
               success: true,
-              data: { captures: [] }
+              data: { pages: [] }
             };
           }
-          const captures = await captureRepo.findBySessionId(sessions[0].id);
-          const capturesWithImages = await Promise.all(
-            captures.map(async (c) => {
-              const imageAsset = await imageRepo.findById(c.imageId);
-              const ocrResult = await ocrRepo.findByCaptureId(c.id);
+          const pages = await pageRepo.findBySessionId(sessions[0].id);
+          const pagesWithImages = await Promise.all(
+            pages.map(async (p) => {
+              const imageAsset = await imageRepo.findById(p.effectiveRenderedImageId);
+              const ocrResult = await ocrRepo.findByCaptureId(p.id);
 
               let status: string = OCRStatus.NOT_STARTED;
-              if (ocrResult) {
-                status = ocrResult.status;
-              } else if (c.status === 'PROCESSING') {
+              const isFresh =
+                ocrResult &&
+                (ocrResult.processedImageId === p.effectiveRenderedImageId ||
+                  (!ocrResult.processedImageId && p.effectiveRenderedImageId === p.imageId));
+              if (p.status === 'PROCESSING') {
                 status = OCRStatus.PROCESSING;
-              } else if (c.status === 'FAILED') {
+              } else if (isFresh) {
+                status = ocrResult.status;
+              } else if (p.status === 'FAILED') {
                 status = OCRStatus.FAILED;
               }
 
@@ -451,26 +542,119 @@ chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
                 const chunk = 8192;
                 for (let i = 0; i < len; i += chunk) {
                   const slice = bytes.subarray(i, Math.min(i + chunk, len));
-                  binaryString += String.fromCharCode.apply(null, slice as any);
+                  binaryString += String.fromCharCode(...slice);
                 }
                 const base64 = btoa(binaryString);
                 imageUrl = `data:${imageAsset.data.type};base64,${base64}`;
               }
 
               return {
-                id: c.id,
-                sessionId: c.sessionId,
-                imageId: c.imageId,
+                id: p.id,
+                sessionId: p.sessionId,
+                imageId: p.imageId,
+                effectiveRenderedImageId: p.effectiveRenderedImageId,
                 status,
-                order: c.order,
-                createdAt: c.createdAt,
+                order: p.order,
+                createdAt: p.createdAt,
                 imageUrl
               };
             })
           );
           return {
             success: true,
-            data: { captures: capturesWithImages }
+            data: { pages: pagesWithImages }
+          };
+        }
+        case 'GET_PAGE_EDITOR_IMAGE': {
+          const result = await getPageEditorImage.execute(message.pageId);
+          if (!result) {
+            return {
+              success: false,
+              error: {
+                code: 'PAGE_OR_IMAGE_NOT_FOUND',
+                message: `Page or image asset not found for page ID: ${message.pageId}`,
+                operation: 'GET_PAGE_EDITOR_IMAGE',
+              },
+            };
+          }
+
+          const { page, imageAsset } = result;
+          const arrayBuffer = await imageAsset.data.arrayBuffer();
+          const bytes = new Uint8Array(arrayBuffer);
+          let binaryString = '';
+          const len = bytes.byteLength;
+          const chunk = 8192;
+          for (let i = 0; i < len; i += chunk) {
+            const slice = bytes.subarray(i, Math.min(i + chunk, len));
+            binaryString += String.fromCharCode(...slice);
+          }
+          const base64 = btoa(binaryString);
+          const mimeType = imageAsset.mimeType || imageAsset.data.type || 'image/png';
+          const dataUrl = `data:${mimeType};base64,${base64}`;
+
+          return {
+            success: true,
+            data: {
+              pageId: page.id,
+              imageId: imageAsset.id,
+              dataUrl,
+              width: imageAsset.width,
+              height: imageAsset.height,
+              mimeType,
+              annotationData: page.annotationData || null,
+              files: result.editorFiles,
+            },
+          };
+        }
+        case 'SAVE_PAGE_ANNOTATIONS': {
+          const success = await savePageAnnotations.execute(
+            message.pageId,
+            message.annotationData,
+            message.renderedImageData,
+            message.files
+          );
+          if (success) {
+            broadcastMessage({ type: 'SESSION_UPDATED' });
+
+            if (message.renderedImageData) {
+              // Asynchronously execute OCR on the exact newly rendered composited ImageAsset.
+              // This is strictly non-blocking: save returns immediately to the editor.
+              (async () => {
+                try {
+                  const page = await pageRepo.findById(message.pageId);
+                  if (page && page.effectiveRenderedImageId) {
+                    const imageAsset = await imageRepo.findById(page.effectiveRenderedImageId);
+                    if (imageAsset) {
+                      await runOCR.execute({ page, image: imageAsset });
+                    }
+                  }
+                } catch (ocrErr) {
+                  console.warn('[Service Worker] Async OCR execution failed on edited page:', ocrErr);
+                }
+              })();
+            }
+          }
+          return { success };
+        }
+        case 'CREATE_CUSTOM_PAGE': {
+          const result = await createCustomPage.execute({
+            sessionId: message.sessionId,
+            index: message.index,
+          });
+          if (result && result.page) {
+            broadcastMessage({ type: 'SESSION_UPDATED' });
+            return {
+              success: true,
+              data: { page: result.page },
+            };
+          }
+          return {
+            success: false,
+            error: {
+              code: 'CREATE_CUSTOM_PAGE_FAILED',
+              message: 'Failed to create custom page',
+              operation: 'CREATE_CUSTOM_PAGE',
+            },
           };
         }
         case 'CHECK_OCR_STATUS': {
@@ -481,16 +665,100 @@ chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
               data: { pendingCount: 0, totalCount: 0 }
             };
           }
-          const captures = await captureRepo.findBySessionId(sessions[0].id);
-          const ocrResults = await Promise.all(captures.map(c => ocrRepo.findByCaptureId(c.id)));
-          const completedOrFailedCount = ocrResults.filter(
-            r => r && (r.status === OCRStatus.COMPLETED || r.status === OCRStatus.FAILED)
-          ).length;
-          const totalCount = captures.length;
+          const pages = await pageRepo.findBySessionId(sessions[0].id);
+          const ocrResults = await Promise.all(pages.map(p => ocrRepo.findByCaptureId(p.id)));
+
+          let completedOrFailedCount = 0;
+          for (let i = 0; i < pages.length; i++) {
+            const page = pages[i];
+            const ocr = ocrResults[i];
+
+            // Blank un-edited custom pages do not require OCR
+            if (page.type === 'CUSTOM' && !page.renderedImageId) {
+              completedOrFailedCount++;
+              continue;
+            }
+
+            // Page OCR is complete for the current visual version if result exists and processedImageId matches (or legacy unversioned result on unedited screenshot)
+            const isFresh =
+              ocr &&
+              (ocr.processedImageId === page.effectiveRenderedImageId ||
+                (!ocr.processedImageId && page.effectiveRenderedImageId === page.imageId));
+            if (
+              isFresh &&
+              (ocr.status === OCRStatus.COMPLETED || ocr.status === OCRStatus.FAILED)
+            ) {
+              completedOrFailedCount++;
+            }
+          }
+
+          const totalCount = pages.length;
           const pendingCount = totalCount - completedOrFailedCount;
           return {
             success: true,
             data: { pendingCount, totalCount }
+          };
+        }
+        case 'GET_PAGE_OCR': {
+          const page = await pageRepo.findById(message.pageId);
+          if (!page) {
+            return { success: true, data: { ocrResult: null, currentRenderedImageId: null } };
+          }
+          const ocr = await ocrRepo.findByCaptureId(page.id);
+          const effectiveImageId = page.effectiveRenderedImageId;
+          const isFresh =
+            ocr &&
+            (ocr.processedImageId === effectiveImageId ||
+              (!ocr.processedImageId && effectiveImageId === page.imageId));
+
+          // Auto-heal: If page exists and OCR is missing or stale, trigger single-flight RunOCR
+          // strictly asynchronously in the background and respond immediately without awaiting.
+          if ((!ocr || !isFresh) && effectiveImageId) {
+            (async () => {
+              try {
+                const imageAsset = await imageRepo.findById(effectiveImageId);
+                if (imageAsset) {
+                  console.log(`[Service Worker] Auto-healing OCR for page ${page.id} (image: ${effectiveImageId})...`);
+                  await runOCR.execute({ page, image: imageAsset });
+                }
+              } catch (err) {
+                console.warn('[Service Worker] Auto-healing OCR failed:', err);
+              }
+            })();
+          }
+
+          if (!ocr || !isFresh) {
+            return {
+              success: true,
+              data: { ocrResult: null, currentRenderedImageId: effectiveImageId }
+            };
+          }
+
+          let width = ocr.imageWidth;
+          let height = ocr.imageHeight;
+          if (width <= 0 || height <= 0) {
+            const imageAsset = await imageRepo.findById(effectiveImageId);
+            if (imageAsset) {
+              width = imageAsset.width;
+              height = imageAsset.height;
+            }
+          }
+
+          return {
+            success: true,
+            data: {
+              ocrResult: {
+                captureId: ocr.captureId,
+                status: ocr.status,
+                fullText: ocr.fullText,
+                words: ocr.words,
+                imageWidth: width,
+                imageHeight: height,
+                processedImageId: ocr.processedImageId,
+                errorDetails: ocr.errorDetails,
+              },
+              currentRenderedImageId: effectiveImageId
+            }
           };
         }
         case 'CAPTURE_REQUEST': {
@@ -542,30 +810,30 @@ chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
                   return { success: true, data: { capture: null, cancelled: true } };
                 }
                 captureAdapter.setCropRect(rect);
-              } catch (err: any) {
+              } catch (err) {
                 console.error('[Service Worker] Crop overlay injection failed:', err);
                 return {
                   success: false,
-                  error: { code: 'CROP_OVERLAY_FAILED', message: err.message, operation: 'CAPTURE_REQUEST' }
+                  error: { code: 'CROP_OVERLAY_FAILED', message: (err instanceof Error ? err.message : String(err)), operation: 'CAPTURE_REQUEST' }
                 };
               }
             }
 
-            const result = await captureScreenshot.execute({
+            const result = await createScreenshotPage.execute({
               sessionId: session.id,
               captureMode,
             });
 
-            const updatedCaptures = await captureRepo.findBySessionId(session.id);
+            const updatedPages = await pageRepo.findBySessionId(session.id);
             broadcastMessage({
               type: 'CAPTURE_COMPLETE',
-              captureId: result.capture.id,
-              count: updatedCaptures.length
+              captureId: result.page.id,
+              count: updatedPages.length
             });
 
             return {
               success: true,
-              data: { capture: result.capture }
+              data: { capture: result.page }
             };
           } finally {
             isCapturing = false;
@@ -616,8 +884,8 @@ chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
             }
           };
       }
-    } catch (err: any) {
-      const errMsg = err?.message || String(err);
+    } catch (err) {
+      const errMsg = (err instanceof Error ? err.message : String(err));
       if (errMsg.includes('MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND')) {
         console.warn('[Service Worker] Capture request ignored due to visible tab capture quota limit.');
       } else {
@@ -627,7 +895,7 @@ chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
         success: false,
         error: {
           code: 'OPERATION_FAILED',
-          message: err.message || String(err),
+          message: (err instanceof Error ? err.message : String(err)),
           operation: message.type
         }
       };
@@ -643,7 +911,6 @@ chrome.runtime.onMessage.addListener((message: any, sender, sendResponse) => {
 
 // Active tab activation state tracking (tabId -> boolean)
 const activatedTabs = new Map<number, boolean>();
-let isActivatedGlobally = false;
 
 function isSystemPage(url?: string): boolean {
   if (!url) return false;
@@ -665,7 +932,10 @@ chrome.action.onClicked.addListener(async (tab) => {
     return;
   }
 
-  isActivatedGlobally = !isActivatedGlobally;
+  // Read latest stored state to avoid stale memory after SW wake
+  const currentActive = await getStoredActivation();
+  isActivatedGlobally = !currentActive;
+  await chrome.storage.local.set({ isActivatedGlobally }).catch(() => {});
 
   if (isActivatedGlobally) {
     const currentTabInjected = activatedTabs.get(tab.id) || false;
@@ -676,8 +946,8 @@ chrome.action.onClicked.addListener(async (tab) => {
           files: ['assets/popup.js']
         });
         activatedTabs.set(tab.id, true);
-      } catch (err: any) {
-        console.warn('[Service Worker] Cannot inject popup.js into this page:', err.message || String(err));
+      } catch (err) {
+        console.warn('[Service Worker] Cannot inject popup.js into this page:', (err instanceof Error ? err.message : String(err)));
       }
     }
   }

@@ -793,6 +793,18 @@ Application Error
 UI-friendly Error Message
 ```
 
+### UI Runtime Resilience & Extension Error Isolation
+
+* **React Error Boundaries**:
+  * The root UI (`#wsn-react-root`) and complex embedded modules (e.g. `PageEditor`) must be isolated within dedicated `ErrorBoundary` components.
+  * Runtime or lifecycle unmount exceptions within child components must never crash or unmount the floating mascot or active side panel.
+* **Persistent Service Worker Activation**:
+  * Global extension activation (`isActivatedGlobally`) must be stored in `chrome.storage.local` to survive Manifest V3 service worker cold start / idle termination cycles.
+  * An active session (`session !== null`) must always preserve UI visibility.
+* **Content Script Host-Page Isolation**:
+  * Embedded third-party canvas libraries (e.g. Excalidraw) must not bind global `document` event listeners for `paste`, `copy`, or `cut`, preventing host page collisions (e.g. Google Forms, GitHub).
+  * Benign user cancellations or permissions errors (such as `AbortError` on file pickers) must be handled gracefully with `console.warn` rather than `console.error`, avoiding noisy Chrome extension error logs.
+
 ---
 
 # 28. No Backend Dependency for Core Workflow
@@ -855,7 +867,71 @@ This is an architectural requirement, **not a v1 feature**.
 
 ---
 
-# 31. High-Level Requirements Summary
+# 31. Requirement: Page Editing and Vector Annotation
+
+Users must be able to visually annotate captured page screenshots using an integrated vector editor (Excalidraw).
+
+Requirements:
+1. Users can launch the editor by clicking the **Edit** action on any captured page card in the side panel, or directly via the **Edit** button inside the Lightbox Preview modal.
+2. The editor must display the original screenshot as a locked background element at position `(0, 0)`.
+3. Users can draw, write, and add vector shapes or local images over the screenshot.
+4. Annotation data (`Page.annotationData`) must be serialized as Excalidraw element JSON and stored separately from the background screenshot. Added image files must be saved to IndexedDB image storage.
+5. Reopening the editor for an annotated page must restore all previous vector drawings and added images in an editable state.
+6. The editor UI must run inside Snabby's Shadow DOM as a full-screen modal overlay.
+
+---
+
+# 32. Requirement: Bounded Rendered Image Persistence & OCR Lifecycle
+
+The vector annotations and added elements must be composited into a flattened visual image for display in side panel previews, lightboxes, and generated PDFs, serving as the single source of truth for OCR.
+
+Requirements:
+1. **Bounded Compositing**: Drawings made outside the original screenshot dimensions (`width` × `height`) must be strictly cropped out of the final rendered image (`renderBoundedPageImage`).
+2. **Rendered Image Asset Storage**: The composited visual image (`screenshot + drawings + text + added images`) must be saved to IndexedDB as a separate `ImageAsset` with a unique `renderedImageId`.
+3. **Old Asset Cleanup**: Re-saving page annotations must replace and delete the previous rendered `ImageAsset` from IndexedDB to avoid storage leaks.
+4. **Transparent Image Fallback**: All visual consumers (side panel, lightbox, PDF exporter) must resolve page images via `page.effectiveRenderedImageId` (`renderedImageId ?? imageId`), ensuring transparent display of the latest annotated page version.
+5. **Final Rendered Image as OCR Source**: OCR is associated with the exact image currently represented by `page.effectiveRenderedImageId`. Because OCR processes the final composited image rather than solely the original screenshot, text inside added local images, drawings, and vector text elements is recognized.
+6. **Non-Blocking Edit Save**: When saving annotations (`SAVE_PAGE_ANNOTATIONS`), the composited image asset is persisted and `page.effectiveRenderedImageId` is updated immediately. The save operation succeeds and returns to the editor without awaiting OCR completion. OCR runs asynchronously in the background.
+
+---
+
+# 34. Requirement: Selectable OCR Text in Image Preview / Lightbox
+
+Users must be able to select and copy text directly from the image preview/lightbox that opens when clicking a capture thumbnail in the Snabby side panel.
+
+### Visual Appearance & Selection Mechanics
+1. **Unchanged Image Appearance**: The rendered preview image must remain visually untouched (no visible bounding boxes or distracting overlays by default).
+2. **Transparent Text Layer**: Selectable text must be overlaid across the image using visually transparent text elements (`color: transparent`).
+3. **Native Selection Highlighting**: When the user clicks and drags over text, the browser selection highlight must be clearly visible (e.g. `background: rgba(59, 130, 246, 0.45)`) while keeping text transparent so the underlying screenshot remains sharp and readable.
+4. **Clipboard Copying**: Standard keyboard (`Ctrl+C` / `Cmd+C`) and context menu copy operations must place the selected text into the system clipboard in natural reading order.
+5. **Direct Page Editing**: The preview modal provides an **Edit** button in its top-right control header that transitions directly to the page editor for the currently displayed capture without cloning or duplicating pages.
+
+### Alignment & Dimension Contract
+1. **Rendered Image Element Sizing**: The selectable OCR overlay must match the exact rendered width, height, and viewport offsets of the visible `<img>` element rather than arbitrary container bounds.
+2. **Responsive Scaling**: Words must be scaled dynamically from original image coordinate space to rendered viewport pixel space:
+   $$\text{scaleX} = \frac{\text{renderedRect.width}}{\text{imageWidth}}, \quad \text{scaleY} = \frac{\text{renderedRect.height}}{\text{imageHeight}}$$
+3. **Exact Bounding Boxes**: Visual word positioning must preserve the raw word bounding box from OCR without truncation or cumulative distortion.
+4. **Dynamic Resizing**: The overlay must adjust seamlessly on window resize, viewport recalculation, and image orientation changes using `ResizeObserver`.
+
+### Strict Freshness & Preview Lifecycle Contract
+1. **Strict Freshness Invariant**: OCR is valid only when:
+   $$\text{ocrResult.processedImageId} === \text{page.effectiveRenderedImageId}$$
+   Stale OCR must never be used for preview selectable text overlays, PDF text layers, or completion status calculations.
+2. **Preview Behavior During OCR**:
+   - When the preview opens for an edited or newly captured page, it checks if fresh OCR exists.
+   - If fresh OCR exists (`processedImageId === effectiveRenderedImageId`), the selectable OCR overlay is displayed.
+   - If OCR is pending, processing, or stale, the preview displays the image normally with no overlay. Stale OCR coordinates from an older image version are never temporarily shown over a newly edited image.
+   - When background OCR completes and an `OCR_COMPLETED` event is received, the preview automatically refreshes and displays the fresh selectable overlay.
+3. **Non-Blocking Auto-Healing (`GET_PAGE_OCR`)**:
+   - When the preview queries OCR via `GET_PAGE_OCR`, if OCR is missing or stale (`processedImageId !== effectiveRenderedImageId`), background OCR is started or reused via single-flight deduplication.
+   - `GET_PAGE_OCR` returns `{ success: true, data: { ocrResult: null, currentRenderedImageId } }` immediately without waiting for OCR processing to complete.
+4. **Concurrency & Race Condition Guarantees**:
+   - **Single-flight OCR**: Only one OCR job processes a given `(pageId, renderedImageId)` at a time. Concurrent callers reuse the in-flight promise.
+   - **Persistence-Time Freshness Validation**: Before persisting an OCR result, `RunOCR` re-reads the latest page from `PageRepository`. If `page.effectiveRenderedImageId` has changed (e.g. from rapid consecutive edits), the outdated OCR result is discarded and does not overwrite newer OCR data or mark the page completed.
+
+---
+
+# 35. High-Level Requirements Summary
 
 The entire v1 can therefore be viewed as:
 
@@ -877,12 +953,7 @@ The entire v1 can therefore be viewed as:
    Image Processing
           │
           ▼
-         OCR
-          │
-          ├── Text
-          ├── Words
-          ├── Confidence
-          └── Bounding Boxes
+         OCR ──► Persist OCR Result (words & bboxes)
           │
           ▼
      IndexedDB
@@ -890,7 +961,8 @@ The entire v1 can therefore be viewed as:
           ▼
        React UI
           │
-          ├── View
+          ├── View (Lightbox + Selectable OCR Overlay)
+          ├── Edit (Bounded Page Annotator)
           ├── Reorder
           └── Delete
           │
@@ -898,7 +970,7 @@ The entire v1 can therefore be viewed as:
     Generate PDF
           │
           ├── Image
-          └── OCR Text Layer
+          └── Searchable OCR Text Layer
           │
           ▼
        PDF Blob
@@ -906,5 +978,6 @@ The entire v1 can therefore be viewed as:
           ▼
        Download
 ```
+
 
 

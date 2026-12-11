@@ -145,12 +145,12 @@ Normalized OCRResult → IndexedDB
 
 ```text
 ┌──────────────────────────────────────────────────────────────┐
-│     CaptureScreenshot (persists capture, then fires OCR)     │
+│     CreateScreenshotPage (persists Page, then fires OCR)       │
 └─────────────────────────────┬────────────────────────────────┘
                               ↓
 ┌──────────────────────────────────────────────────────────────┐
 │     RunOCR — Serial Queue (one job at a time)                 │
-│     - Transitions Capture.status → PROCESSING, saves to DB   │
+│     - Re-reads the page; PROCESSING only if still current    │
 └─────────────────────────────┬────────────────────────────────┘
                               ↓
 ┌──────────────────────────────────────────────────────────────┐
@@ -1295,24 +1295,26 @@ Capture 1 OCR → finishes
 
 No two OCR operations run concurrently inside Tesseract. However, **captures are persisted immediately and independently of the OCR queue** — the queue only serializes the recognition step.
 
+Because jobs wait in the queue, the page a job was queued with can be out of date by the time it runs. `RunOCR` therefore never saves that input snapshot. Every status write (`PROCESSING`, `COMPLETED`, `FAILED`) re-reads the page and applies the status to the stored version, and only while the page still exists and its `effectiveRenderedImageId` equals the image being OCR'd. Otherwise the job persists nothing: no OCR result, no status. This stops a late job from reverting a newer edit (its `renderedImageId` / `annotationData`) or re-creating a page deleted while OCR was running. Covered by `tests/application/RunOCRStaleSnapshot.test.ts`.
+
 ---
 
 # 44.5. Fire-and-Forget OCR Dispatch
 
-After a capture is persisted, `CaptureScreenshot` fires OCR **without awaiting the result**:
+After a page is persisted, `CreateScreenshotPage` fires OCR **without awaiting the result**:
 
 ```text
-CaptureScreenshot.execute()
+CreateScreenshotPage.execute()
        │
-       ├── Persist Capture + Image (awaited)
+       ├── Persist Page + Image (awaited)
        │
        └── runOCR.execute(input) -- NOT awaited
        │
        ▼
-Returns capture to caller immediately
+Returns page to caller immediately
 ```
 
-The caller receives the persisted `Capture` object right away. OCR completes asynchronously in the background. When it concludes, the Service Worker's decorated `runOCR.execute` wrapper broadcasts either `OCR_COMPLETED` or `OCR_FAILED` to all extension contexts via `broadcastMessage()`.
+The caller receives the persisted `Page` object right away. OCR completes asynchronously in the background. When it concludes, the Service Worker's decorated `runOCR.execute` wrapper broadcasts either `OCR_COMPLETED` or `OCR_FAILED` to all extension contexts via `broadcastMessage()`.
 
 ---
 
@@ -2151,7 +2153,7 @@ All open questions from the initial design have been resolved. The final decisio
 | OCR language | English (`eng`) |
 | Worker reuse strategy | Singleton `TesseractWorker` reused across all OCR jobs per offscreen document session; never explicitly terminated |
 | Tesseract init options | `cacheMethod: 'none'`, `gzip: false`, `workerBlobURL: false` (CSP compliance) |
-| OCR concurrency | Serial queue (one job at a time) in `RunOCR.ts` |
+| OCR concurrency | Serial promise queue with single-flight deduplication per `(pageId:imageId)` in `RunOCR.ts` |
 | Image-to-DataURL conversion | `FileReader` (primary), chunked `arrayBuffer()` (fallback) in `TesseractOCRAdapter` |
 | OCR progress events | Not exposed to React UI — only terminal `OCR_COMPLETED` / `OCR_FAILED` events |
 | Request/response correlation | Handled by Chrome runtime message model (request/response per `chrome.runtime.sendMessage`) |
@@ -2223,7 +2225,7 @@ All open questions from the initial design have been resolved. The final decisio
 
 | Layer | File Path | Responsibility | Dependencies |
 | :--- | :--- | :--- | :--- |
-| **Application Use Case** | `src/application/ocr/RunOCR.ts` | Orchestrates OCR execution, persists `OCRResult` in `OCRRepository`, updates `Capture.status` to `COMPLETED` or `FAILED`. | `OCRService`, `OCRRepository`, `CaptureRepository` |
+| **Application Use Case** | `src/application/ocr/RunOCR.ts` | Orchestrates OCR execution, persists `OCRResult` in `OCRRepository`, updates `Page.status` to `COMPLETED` or `FAILED`. | `OCRService`, `OCRRepository`, `PageRepository` |
 | **Application Use Case** | `src/application/ocr/GetOCRResult.ts` | Retrieves `OCRResult` by `captureId`. | `OCRRepository` |
 | **Application Interface** | `src/application/interfaces/services/OCRService.ts` | Service boundary contract for OCR execution. | `ImageAsset`, `OCRResult` |
 | **Infrastructure Adapter** | `src/infrastructure/ocr/TesseractOCRAdapter.ts` | Converts image Blob to data URL via `FileReader`, sends OCR request to Offscreen Document over `MessageBus`, normalizes word coordinates. | `MessageBus`, `FileReader` |
@@ -2234,3 +2236,191 @@ All open questions from the initial design have been resolved. The final decisio
 ---
 
 > **Core principle:** Snabby uses Tesseract.js inside a dedicated Chrome Offscreen Document as an isolated infrastructure service to transform captured screenshots into persistent, word-level bounding-box OCR representations without blocking or compromising extension Service Worker lifecycles.
+
+
+
+## ARCHITECTURE UPDATE: Page Migration & Domain Integration
+
+- `RunOCR` operates directly on the `Page` domain model (`PageRepository` and `Page.effectiveRenderedImageId`).
+- `RunOCRInput` accepts `{ page?: Page; capture?: any; image: ImageAsset }` to seamlessly support both migrated Page instances and legacy capture references.
+- OCR records are stored in IndexedDB `ocrResults`, keyed by `captureId` (`page.id`).
+- For newly captured screenshots, OCR is triggered asynchronously immediately after screenshot persistence.
+
+---
+
+## ARCHITECTURE UPDATE: Edited-Page OCR Lifecycle & Concurrency Architecture
+
+### 1. Final Composited Rendered Image as the Single Source of Truth
+For edited pages, OCR is bound to the exact visual composition currently represented by:
+```typescript
+page.effectiveRenderedImageId // (page.renderedImageId ?? page.imageId)
+```
+
+The post-edit lifecycle proceeds as follows:
+```text
+Original screenshot
+        ↓
+User edits page (drawings, vector text, shapes, or added local images)
+        ↓
+Final composited rendered image is generated
+(original screenshot + drawings + text + added images)
+        ↓
+New ImageAsset stored in IndexedDB (new renderedImageId)
+        ↓
+Previous rendered ImageAsset deleted (storage leak prevention)
+        ↓
+page.renderedImageId updated (page.effectiveRenderedImageId points to new image)
+        ↓
+SAVE_PAGE_ANNOTATIONS broadcasts SESSION_UPDATED & returns success immediately
+        ↓
+Background OCR runs asynchronously on the exact composited ImageAsset
+        ↓
+OCRResult.processedImageId === page.effectiveRenderedImageId
+```
+**Important**: Text inside added local images is fully recognized and selectable because OCR processes the complete, flattened composited visual image rather than solely the original screenshot or isolated Excalidraw text nodes.
+
+### 2. Strict OCR Freshness Invariants
+OCR data is considered valid **if and only if**:
+```typescript
+ocrResult.processedImageId === page.effectiveRenderedImageId
+```
+Stale OCR (where `processedImageId !== page.effectiveRenderedImageId`) is strictly prohibited from:
+- Displaying preview selectable text overlays in `LightboxPreview`.
+- Generating invisible text layers in `PdfLibPDFService`.
+- Satisfying OCR completion status checks in `CHECK_OCR_STATUS` or thumbnail status indicators in `GET_ALL_THUMBNAILS`.
+
+### 3. Non-Blocking Save & Asynchronous OCR
+The `SAVE_PAGE_ANNOTATIONS` lifecycle never blocks the user interface waiting for OCR:
+1. Vector elements, added image files, and the composited PNG data URL are received by the Service Worker.
+2. `SavePageAnnotations` persists the new `ImageAsset`, removes old rendered assets, and updates `page.renderedImageId`.
+3. The Service Worker broadcasts `SESSION_UPDATED` to refresh side panel previews.
+4. The message handler returns `{ success: true }` immediately, allowing the editor modal to close smoothly.
+5. OCR is scheduled asynchronously in an un-awaited background Promise: `runOCR.execute({ page, image: compositedImageAsset })`.
+
+### 4. Preview Lifecycle During OCR
+When the user opens a capture in `LightboxPreview`:
+```text
+Updated image available
+        ↓
+Preview opens
+        ↓
+Is fresh OCR available?
+        │
+        ├── Yes (processedImageId === activeRenderedImageId)
+        │     ↓
+        │  Display pixel-aligned selectable OCR overlay
+        │
+        └── No / Processing / Stale
+              ↓
+           Display image normally (no overlay, no error)
+              ↓
+        Background OCR completes
+              ↓
+        Service Worker broadcasts OCR_COMPLETED
+              ↓
+        Preview re-queries OCR via fetchOcr(pageId)
+              ↓
+        Display fresh selectable overlay seamlessly
+```
+Stale OCR bounding boxes from an earlier version of the image are never temporarily rendered over the newly edited image. In addition, users can click the top-right **Edit** button in `LightboxPreview` to seamlessly return to the Page Editor for the current capture.
+
+### 5. Non-Blocking Auto-Healing (`GET_PAGE_OCR`)
+When `LightboxPreview` requests OCR data via `GET_PAGE_OCR`:
+```text
+GET_PAGE_OCR (pageId)
+        ↓
+Read page and OCR from IndexedDB
+        ↓
+Fresh OCR exists? (ocrResult.processedImageId === page.effectiveRenderedImageId)
+        │
+        ├── Yes → return { success: true, data: { ocrResult, currentRenderedImageId } }
+        │
+        └── No (missing or stale)
+              ↓
+        Trigger / reuse background OCR asynchronously (un-awaited)
+              ↓
+        Immediately return:
+        {
+          success: true,
+          data: {
+            ocrResult: null,
+            currentRenderedImageId: page.effectiveRenderedImageId
+          }
+        }
+```
+`GET_PAGE_OCR` never blocks the caller. The preview receives `ocrResult: null` immediately, displays the visual image without latency, and listens for the `OCR_COMPLETED` event.
+
+### 6. Concurrency and Race-Condition Guarantees (`RunOCR`)
+
+`RunOCR` enforces two essential concurrency guarantees:
+
+#### A. Single-Flight OCR Deduplication
+To prevent duplicate Tesseract processing when multiple callers trigger OCR for the same page version (e.g. edit save followed immediately by preview open):
+- `RunOCR` maintains an internal `inFlightJobs: Map<string, Promise<OCRResult>>` keyed by `${page.id}:${image.id}`.
+- If an OCR job is already running or queued for that exact `(pageId, imageId)` pair, subsequent callers reuse the existing Promise instead of spawning duplicate work.
+- The entry is removed from `inFlightJobs` in a `finally` block once the operation completes or fails.
+
+#### B. Persistence-Time Freshness Validation (Rapid Consecutive Edits)
+Consider rapid consecutive user edits:
+```text
+Edit A saved
+  ↓
+Composited Image A persisted
+  ↓
+page.effectiveRenderedImageId = A
+  ↓
+OCR A starts processing in background
+
+User saves Edit B before OCR A finishes
+  ↓
+Composited Image B persisted
+  ↓
+page.effectiveRenderedImageId = B
+  ↓
+OCR B scheduled / started
+
+OCR A completes later
+  ↓
+RunOCR re-reads page from PageRepository
+  ↓
+page.effectiveRenderedImageId (B) !== processedImageId (A)
+  ↓
+OCR A result is discarded!
+- Does NOT overwrite OCRRepository
+- Does NOT update Page.status to COMPLETED
+- Suppresses OCR_COMPLETED broadcast
+```
+This ensures that slow out-of-order OCR completions never overwrite newer OCR data or leave stale text layers in storage.
+
+---
+
+## ARCHITECTURE UPDATE: Offscreen Recognition Preprocessing & Shared Text-Layer Geometry
+
+### 1. Recognition preprocessing (`offscreen.ts#preprocessImageForOCR`)
+Before Tesseract runs, the offscreen document normalises the image on a canvas. All steps are **coordinate-preserving** once the upscale factor is divided back out:
+
+1. **Authoritative dimensions.** `TesseractOCRAdapter` sends `srcWidth`/`srcHeight` from the already-decoded `ImageAsset`. The offscreen canvas decode is used only for pixel work — never as the source of truth for size — so `OCRResult.imageWidth/Height` always equals the embedded/preview image size.
+2. **Upscale small images.** `computeUpscaleFactor` returns `2` when `min(width, height) < 1000`, else `1` (retina captures are already large enough). The image is drawn at `naturalSize · factor` with high-quality smoothing; recognised word boxes are divided back by `factor` via `scaleWordsBack` before leaving the offscreen document.
+3. **Grayscale** (Tesseract works in grayscale internally).
+4. **Dark-mode inversion.** If mean luminance `< 115` (`shouldInvertForOcr`), colours are inverted so the LSTM model sees the dark-on-light it was trained on.
+
+`TesseractWorker` also sets `preserve_interword_spaces = '1'` once per worker.
+
+Pure helpers live in `src/infrastructure/ocr/ocrPreprocess.ts` and are unit-tested in Node.
+
+### 2. Shared text-layer geometry (`src/infrastructure/ocr/textLayerGeometry.ts`)
+The pipeline is: filter degenerate boxes → **segment into layout regions** → cluster lines within each region → emit regions in reading order.
+
+- **Layout segmentation (`clusterOcrRegions`)** — a recursive XY-cut. First cuts on genuinely empty horizontal bands (peels off full-width headers / footers / section rules), then on vertical gutters (columns), tolerating a little OCR noise inside a gutter and rejecting a "column split" that would only shave a sliver off one side. This is what lets a user select **one column** of a multi-column screenshot without the selection zig-zagging into the neighbouring column. Tesseract's own block hierarchy is unusable here — with PSM 3 it returns the whole page as one block.
+- **Line clustering (per region)** — groups words into visual lines by vertical-overlap ratio (guarded against giant artefact boxes), orders each line left-to-right, and derives a **representative (median) glyph height** and an estimated **baseline** per line. The line's glyph height is clamped to a band around the document-wide median so a Tesseract box-merge (a label glued to the control below it) cannot blow up the font size of one selection line.
+- **Confidence-based noise removal** — Tesseract scores real body text ~80-99 and OCR misfires over photos/icons near 0. A hard floor (`minConfidence`, default 30) drops the worst; then, per line, a not-rock-solid word whose height is a strong outlier for its line, or that sits well outside the horizontal span of the line's real text, is dropped, and an all-noise line is dropped entirely. Words with no confidence value (older data, tests) are always kept. This is what stops garbled "text" appearing over the engravings / thumbnails on a page.
+- **`OCR_BOX_TO_FONT_SIZE_RATIO`** — Tesseract boxes are the tight glyph extent (~0.78 em); consumers divide `fontHeight` by this to recover an approximate CSS font size.
+- **`horizontalScalePercent()`** — the `Tz`/`scaleX` factor that fits a word's glyph run to its OCR box width.
+- **`clusterOcrLines()`** — the region-flattened line list (reading order preserved), kept for the PDF consumer.
+
+Both consumers use this one module, so their geometry cannot drift:
+- `PdfLibPDFService.drawOcrTextLayer` — invisible (`3 Tr`) PDF text, per-word `Tm` + `Tz`, region-ordered.
+- `OCRTextOverlay` — one `<div class="wsn-ocr-region">` per region (reading order) with transparent DOM spans inside, per-word `transform: scaleX()`. Each span's `line-height` is set to the measured **line pitch** so the selection highlight fills the line box like native text instead of being a thin band. The overlay and its region wrappers capture pointer events (`pointer-events: auto`), so a drag that crosses the gaps between words keeps hit-testing inside the text layer. With `none`, the gap fell through to the image wrapper and the selection jumped to unrelated page text. Gaps deliberately do **not** `preventDefault()` on `mousedown`: that would stop a selection from starting in a gap and stop a click in a gap from clearing the selection. Column-scoped DOM order is what keeps drag-selection inside a single column.
+
+---
+

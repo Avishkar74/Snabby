@@ -1,6 +1,5 @@
 import { describe, it } from 'vitest';
 import { RunOCR } from '../../src/application/ocr/RunOCR.ts';
-import { GetOCRResult } from '../../src/application/ocr/GetOCRResult.ts';
 import { CaptureScreenshot } from '../../src/application/capture/CaptureScreenshot.ts';
 import { OCRResult } from '../../src/domain/ocr/OCRResult.ts';
 import { OCRStatus } from '../../src/domain/ocr/ocr.types.ts';
@@ -290,8 +289,10 @@ async function runTests() {
       captureMode: 'FULL_SCREEN'
     });
 
-    // Wait a brief moment to allow asynchronous background RunOCR execution to complete/fail
-    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    // Wait dynamically for asynchronous background RunOCR execution to complete/fail
+    for (let i = 0; i < 30 && !mockIndexedDBData.get('ocrResults')?.get(result.capture.id); i++) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+    }
 
     // Verify Capture and Image exist in DB
     const captureInDb = mockIndexedDBData.get('captures')?.get(result.capture.id);

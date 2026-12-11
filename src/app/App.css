@@ -111,7 +111,7 @@
   align-items: center;
   padding: 16px 20px 20px 20px;
   border-bottom: 1px solid #ffffff;
-  gap: 8px;
+  gap: 4px;
   flex-shrink: 0;
 }
 .wsn-header-logo {
@@ -384,6 +384,29 @@
   justify-content: center;
 }
 .wsn-thumb:hover .wsn-thumb-delete { opacity: 1; }
+.wsn-thumb-delete:hover { background: #ef4444; }
+
+.wsn-thumb-edit {
+  position: absolute;
+  top: 8px;
+  left: 38px;
+  width: 24px;
+  height: 24px;
+  background: #2563eb;
+  border: none;
+  color: white;
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 150ms ease, background 150ms ease, transform 100ms ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+}
+.wsn-thumb:hover .wsn-thumb-edit { opacity: 1; }
+.wsn-thumb-edit:hover { background: #1d4ed8; transform: scale(1.05); }
+.wsn-thumb-edit:active { transform: scale(0.95); }
 .wsn-thumb-caption {
   padding: 10px 12px;
   font-size: 12px;
@@ -903,17 +926,6 @@
   background: rgba(0, 0, 0, 0.88);
   cursor: zoom-out;
 }
-.wsn-lightbox-dialog {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  max-width: min(90vw, 900px);
-  max-height: 90vh;
-  padding: 20px;
-  z-index: 1;
-}
 .wsn-lightbox-img {
   max-width: 100%;
   max-height: calc(90vh - 80px);
@@ -923,37 +935,168 @@
   box-shadow: 0 8px 40px rgba(0, 0, 0, 0.7);
   display: block;
 }
-.wsn-lightbox-caption {
-  color: rgba(255, 255, 255, 0.75);
+.wsn-lightbox-img-wrapper {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  max-height: calc(90vh - 80px);
+  user-select: text !important;
+  -webkit-user-select: text !important;
+}
+
+/* ─── Selectable OCR Text Overlay ─── */
+.wsn-ocr-overlay {
+  position: absolute;
+  /* pointer-events is set to auto inline so drag-selection stays within
+     the overlay rather than falling through to wsn-lightbox-img-wrapper */
+  overflow: hidden;
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  z-index: 5;
+  cursor: text;
+}
+
+.wsn-ocr-region {
+  position: absolute;
+  /* inherits pointer-events: auto from the overlay */
+  user-select: text !important;
+  -webkit-user-select: text !important;
+}
+
+.wsn-ocr-word {
+  position: absolute;
+  color: transparent !important;
+  pointer-events: auto !important;
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  white-space: pre !important;
+  cursor: text;
+  display: inline-block !important;
+}
+
+.wsn-ocr-overlay ::selection,
+.wsn-ocr-word::selection {
+  background: rgba(59, 130, 246, 0.45) !important;
+  color: transparent !important;
+}
+
+.wsn-ocr-overlay ::-moz-selection,
+.wsn-ocr-word::-moz-selection {
+  background: rgba(59, 130, 246, 0.45) !important;
+  color: transparent !important;
+}
+.wsn-lightbox-dialog {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: min(90vw, 900px);
+  max-height: 90vh;
+  padding: 16px 20px 20px;
+  z-index: 1;
+  box-sizing: border-box;
+}
+.wsn-lightbox-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 2px;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+.wsn-lightbox-header-title {
+  color: rgba(255, 255, 255, 0.85);
   font-size: 13px;
-  text-align: center;
-  max-width: 500px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  user-select: none;
 }
-.wsn-lightbox-close {
-  position: absolute;
-  top: -8px;
-  right: -8px;
-  width: 32px;
-  height: 32px;
-  background: #111;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  border-radius: 50%;
+.wsn-lightbox-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.wsn-lightbox-edit,
+.wsn-lightbox-edit-btn {
+  position: static;
+  height: 30px;
+  padding: 0 13px 0 10px;
+  background: #2563eb;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.4);
+  transition: background 150ms ease, border-color 150ms ease, box-shadow 150ms ease, transform 100ms ease;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.wsn-lightbox-edit:hover,
+.wsn-lightbox-edit-btn:hover {
+  background: #1d4ed8;
+  border-color: rgba(255, 255, 255, 0.4);
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.55);
+  transform: translateY(-1px);
+}
+.wsn-lightbox-edit:active,
+.wsn-lightbox-edit-btn:active {
+  transform: translateY(0) scale(0.97);
+  background: #1e40af;
+}
+.wsn-lightbox-edit:focus-visible,
+.wsn-lightbox-edit-btn:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+.wsn-lightbox-close,
+.wsn-lightbox-close-btn {
+  position: static;
+  width: 30px;
+  height: 30px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
   color: #fff;
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background 150ms ease;
+  transition: background 150ms ease, border-color 150ms ease, transform 100ms ease;
   font-family: inherit;
   padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
 }
-.wsn-lightbox-close:hover { background: #333; }
-.wsn-lightbox-close:focus { outline: 2px solid #fff; outline-offset: 2px; }
+.wsn-lightbox-close:hover,
+.wsn-lightbox-close-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.4);
+}
+.wsn-lightbox-close:active,
+.wsn-lightbox-close-btn:active {
+  transform: scale(0.95);
+}
+.wsn-lightbox-close:focus-visible,
+.wsn-lightbox-close-btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
 .wsn-lightbox-nav {
   position: absolute;
   top: 50%;
@@ -990,3 +1133,92 @@
   font-size: 13px;
   text-align: left;
 }
+
+/* ─── Excalidraw Editor Modal Overrides ─── */
+.wsn-editor-modal .excalidraw .toast,
+.wsn-editor-modal .excalidraw .hint-container,
+.wsn-editor-modal .excalidraw .excalidraw-hint,
+.wsn-editor-modal .excalidraw [class*="hint"] {
+  display: none !important;
+}
+
+.wsn-editor-modal .excalidraw .dropdown-menu-button,
+.wsn-editor-modal .excalidraw [data-testid="dropdown-menu-button"],
+.wsn-editor-modal .excalidraw label[title*="Library"],
+.wsn-editor-modal .excalidraw button[title*="Library"],
+.wsn-editor-modal .excalidraw .help-icon,
+.wsn-editor-modal .excalidraw .footer-center {
+  display: none !important;
+}
+
+/* ─── Hover Insertion Gap Control ─── */
+.wsn-insert-gap {
+  position: relative;
+  height: 16px;
+  margin: -6px 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 5;
+  user-select: none;
+  padding: 4px 0;
+}
+
+.wsn-insert-gap__line {
+  flex: 1;
+  height: 1px;
+  background: transparent;
+  transition: background-color 200ms ease;
+}
+
+.wsn-insert-gap__btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #000000;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  color: #ffffff;
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.75);
+  transition: all 200ms cubic-bezier(0.4, 0, 0.2, 1);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
+  flex-shrink: 0;
+  padding: 0;
+  margin: 0 8px;
+}
+
+.wsn-insert-gap:hover .wsn-insert-gap__line {
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.wsn-insert-gap:hover .wsn-insert-gap__btn {
+  opacity: 1;
+  transform: scale(1);
+  background: #000000;
+  border-color: #ffffff;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.3);
+}
+
+.wsn-insert-gap__btn:hover {
+  background: #ffffff !important;
+  color: #000000 !important;
+  border-color: #ffffff !important;
+  transform: scale(1.15) !important;
+  box-shadow: 0 0 16px rgba(255, 255, 255, 0.8) !important;
+}
+
+.wsn-spinner-xs {
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: wsn-spin 0.6s linear infinite;
+}
+

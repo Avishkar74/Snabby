@@ -1,96 +1,18 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useSession } from '../features/session/hooks/useSession.ts';
 import { useCaptures } from '../features/capture/hooks/useCaptures.ts';
-import type { CapturePreview } from '../features/capture/hooks/useCaptures.ts';
+import type { PagePreview } from '../features/capture/hooks/useCaptures.ts';
+import type { PageId } from '../domain/common/ids.ts';
 import { usePdfExporter } from '../features/pdf/hooks/usePdfExporter.ts';
 import { NewSessionView } from '../features/session/components/NewSessionView.tsx';
 import { ActiveSessionView } from '../features/session/components/ActiveSessionView.tsx';
 import { LightboxPreview } from '../features/capture/components/LightboxPreview.tsx';
+import { PageEditor } from '../features/page-editor/index.ts';
+import { ErrorBoundary } from '../shared/components/ErrorBoundary.tsx';
 import { FloatingMascot } from '../features/capture/components/FloatingMascot.tsx';
 import { useMessageBus } from './providers/MessageBusContext.tsx';
 
-// ═══════════════════════════════════════════════
-//  HEADER MASCOT (SVG with blink + pupil tracking)
-//  Matches original content.js L344-366
-// ═══════════════════════════════════════════════
-
-const MascotLogo: React.FC = () => {
-  const leftEyeRef = useRef<SVGEllipseElement>(null);
-  const rightEyeRef = useRef<SVGEllipseElement>(null);
-  const leftPupilRef = useRef<SVGCircleElement>(null);
-  const rightPupilRef = useRef<SVGCircleElement>(null);
-
-  useEffect(() => {
-    let blinkTimer: ReturnType<typeof setTimeout>;
-    const blink = () => {
-      const leftEye = leftEyeRef.current;
-      const rightEye = rightEyeRef.current;
-      const leftPupil = leftPupilRef.current;
-      const rightPupil = rightPupilRef.current;
-
-      if (leftEye && rightEye && leftPupil && rightPupil) {
-        leftEye.style.transform = 'scaleY(0.1)';
-        rightEye.style.transform = 'scaleY(0.1)';
-        leftPupil.style.opacity = '0';
-        rightPupil.style.opacity = '0';
-
-        setTimeout(() => {
-          leftEye.style.transform = 'scaleY(1)';
-          rightEye.style.transform = 'scaleY(1)';
-          leftPupil.style.opacity = '1';
-          rightPupil.style.opacity = '1';
-        }, 150);
-      }
-
-      const nextBlink = 2000 + Math.random() * 3000;
-      blinkTimer = setTimeout(blink, nextBlink);
-    };
-
-    blinkTimer = setTimeout(blink, 1000);
-
-    return () => {
-      clearTimeout(blinkTimer);
-    };
-  }, []);
-
-  return (
-    <svg className="wsn-mascot" viewBox="0 0 40 40" width="40" height="40">
-      <defs>
-        <filter id="wsn-shadow" x="-50%" y="-50%" width="200%" height="200%">
-          <feGaussianBlur in="SourceAlpha" stdDeviation="2.5" />
-          <feOffset dx="0" dy="3" result="offsetblur" />
-          <feComponentTransfer>
-            <feFuncA type="linear" slope="0.5" />
-          </feComponentTransfer>
-          <feMerge>
-            <feMergeNode />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-      </defs>
-      {/* Outer ring — original: fill="none" stroke="#ffffff" stroke-width="1.5" opacity="0.3" */}
-      <circle className="wsn-mascot__outer-ring" cx="20" cy="20" r="16"
-        fill="none" stroke="#ffffff" strokeWidth="1.5" opacity="0.3" />
-      {/* Face — original: fill="#000" stroke="#ffffff" stroke-width="1" */}
-      <circle className="wsn-mascot__face" cx="20" cy="20" r="14.5"
-        fill="#000" stroke="#ffffff" strokeWidth="1" filter="url(#wsn-shadow)" />
-      {/* Eyes — original: fill="white" */}
-      <ellipse ref={leftEyeRef} className="wsn-mascot__eye wsn-mascot__eye--left"
-        cx="16" cy="18.5" rx="3" ry="3.5" fill="white"
-        style={{ transformOrigin: '16px 18.5px', transition: 'transform 0.15s ease' }} />
-      <ellipse ref={rightEyeRef} className="wsn-mascot__eye wsn-mascot__eye--right"
-        cx="24" cy="18.5" rx="3" ry="3.5" fill="white"
-        style={{ transformOrigin: '24px 18.5px', transition: 'transform 0.15s ease' }} />
-      {/* Pupils — original: fill="#000" */}
-      <circle ref={leftPupilRef} className="wsn-mascot__pupil wsn-mascot__pupil--left"
-        cx="16" cy="18.5" r="1.3" fill="#000"
-        style={{ transformOrigin: '16px 18.5px', transition: 'transform 0.06s linear, opacity 150ms ease' }} />
-      <circle ref={rightPupilRef} className="wsn-mascot__pupil wsn-mascot__pupil--right"
-        cx="24" cy="18.5" r="1.3" fill="#000"
-        style={{ transformOrigin: '24px 18.5px', transition: 'transform 0.06s linear, opacity 150ms ease' }} />
-    </svg>
-  );
-};
+import { MascotLogo } from '../shared/components/MascotLogo.tsx';
 
 // ═══════════════════════════════════════════════
 //  TOAST SYSTEM
@@ -154,8 +76,23 @@ export const App: React.FC = () => {
     captureInProgress,
     error: captureError,
     deleteCapture,
+    createCustomPage,
     refreshCaptures,
   } = useCaptures();
+
+  const handleInsertCustomPage = async (index: number) => {
+    if (!session) return;
+    try {
+      const newPageId = await createCustomPage(session.id, index);
+      if (newPageId) {
+        setEditingPageId(newPageId as PageId);
+      } else {
+        showToast('Failed to create custom page', 'error');
+      }
+    } catch {
+      showToast('Failed to create custom page', 'error');
+    }
+  };
 
   const {
     exportStatus,
@@ -166,29 +103,28 @@ export const App: React.FC = () => {
 
   const [showOverwriteModal, setShowOverwriteModal] = useState(false);
   const [overwriteSessionName, setOverwriteSessionName] = useState('');
-  const [selectedCapture, setSelectedCapture] = useState<CapturePreview | null>(null);
-  const [manualActivated, setManualActivated] = useState(false);
+  const [selectedCaptureId, setSelectedCaptureId] = useState<string | null>(null);
+  const [editingPageId, setEditingPageId] = useState<PageId | null>(null);
+  const [manualActivated, setManualActivated] = useState(isActivatedGlobally);
+  const [prevActivatedGlobally, setPrevActivatedGlobally] = useState(isActivatedGlobally);
   const [panelOpen, setPanelOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
+  // Extension visibility is controlled by user activation toggle (action icon)
   const isActivated = manualActivated;
 
-  // Synchronize manual activation state from global active state
-  useEffect(() => {
-    if (isActivatedGlobally !== undefined) {
-      setManualActivated(isActivatedGlobally);
-    }
-  }, [isActivatedGlobally]);
+  // Synchronize manual activation state from global active state (adjust state during render)
+  if (isActivatedGlobally !== prevActivatedGlobally) {
+    setPrevActivatedGlobally(isActivatedGlobally);
+    setManualActivated(isActivatedGlobally);
+  }
 
   // Reset manual activation when session ends (becomes null) so Snabby closes cleanly on all tabs
   // Removed this effect: we want the floating mascot to REMAIN visible when a session is deleted or exported!
 
-  // Reset selected capture (lightbox) when panel is closed
-  useEffect(() => {
-    if (!panelOpen) {
-      setSelectedCapture(null);
-    }
-  }, [panelOpen]);
+  // The lightbox always shows the latest version of the selected capture (e.g. after edit or save).
+  // The selection is cleared wherever the panel closes (closePanel, togglePanel, ACTIVATION_CHANGED).
+  const selectedCapture = selectedCaptureId ? captures.find((c) => c.id === selectedCaptureId) ?? null : null;
 
 
   // Panel ref for display/opacity control matching original openPanel/closePanel
@@ -202,22 +138,23 @@ export const App: React.FC = () => {
     requestAnimationFrame(() => {
       setToasts(prev => prev.map(t => t.id === id ? { ...t, visible: true } : t));
     });
-  }, []);
+  }, [setToasts]);
 
   const removeToast = useCallback((id: number) => {
     setToasts(prev => prev.map(t => t.id === id ? { ...t, visible: false } : t));
     setTimeout(() => {
       setToasts(prev => prev.filter(t => t.id !== id));
     }, 300);
-  }, []);
+  }, [setToasts]);
 
   // Listen for ACTIVATION_CHANGED from service worker
   useEffect(() => {
-    const unsub = messageBus.listen('ACTIVATION_CHANGED', (payload: any) => {
+    const unsub = messageBus.listen('ACTIVATION_CHANGED', (payload: { activated?: boolean } | undefined) => {
       const activeState = payload?.activated ?? false;
       setManualActivated(activeState);
       if (!activeState) {
         setPanelOpen(false);
+        setSelectedCaptureId(null);
       }
     });
     return () => { unsub(); };
@@ -235,7 +172,7 @@ export const App: React.FC = () => {
 
   // Listen for SHOW_TOAST from service worker
   useEffect(() => {
-    const unsub = messageBus.listen('SHOW_TOAST', (payload: any) => {
+    const unsub = messageBus.listen('SHOW_TOAST', (payload: { message?: string; variant?: ToastItem['variant'] } | undefined) => {
       showToast(payload?.message || 'Notification', payload?.variant || 'info');
     });
     return () => { unsub(); };
@@ -269,12 +206,16 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleSelectCapture = (capture: CapturePreview) => {
-    setSelectedCapture(capture);
+  const handleSelectCapture = (capture: PagePreview) => {
+    setSelectedCaptureId(capture.id);
+  };
+
+  const handleEditCapture = (pageId: string) => {
+    setEditingPageId(pageId as PageId);
   };
 
   const handleCloseLightbox = () => {
-    setSelectedCapture(null);
+    setSelectedCaptureId(null);
   };
 
   const handleExportPdf = async (skipPendingOcr: boolean) => {
@@ -292,11 +233,14 @@ export const App: React.FC = () => {
   // Panel close matching original closePanel() — hide after transition
   const closePanel = useCallback(() => {
     setPanelOpen(false);
-  }, []);
+    setSelectedCaptureId(null);
+  }, [setPanelOpen, setSelectedCaptureId]);
 
+  // The lightbox only lives inside the panel, so any toggle starts with no selection.
   const togglePanel = useCallback(() => {
     setPanelOpen(prev => !prev);
-  }, []);
+    setSelectedCaptureId(null);
+  }, [setPanelOpen, setSelectedCaptureId]);
 
   if (!isActivated) {
     return (
@@ -310,7 +254,7 @@ export const App: React.FC = () => {
       <FloatingMascot onTogglePanel={togglePanel} />
 
       {/* Backdrop — click-catcher when panel is open */}
-      {panelOpen && (
+      {panelOpen && !editingPageId && (
         <div className="wsn-backdrop" onClick={closePanel}></div>
       )}
 
@@ -357,6 +301,8 @@ export const App: React.FC = () => {
               onExportPdf={handleExportPdf}
               onCheckOcrStatus={checkOcrStatus}
               onSelectCapture={handleSelectCapture}
+              onEditCapture={handleEditCapture}
+              onInsertCustomPage={handleInsertCustomPage}
             />
           ) : (
             <NewSessionView
@@ -406,7 +352,16 @@ export const App: React.FC = () => {
         captures={captures}
         onSelectCapture={handleSelectCapture}
         onClose={handleCloseLightbox}
+        onEditPage={handleEditCapture}
       />
+
+      {/* Page Editor overlay wrapped in ErrorBoundary to contain any unmount/editor errors */}
+      <ErrorBoundary name="PageEditor" fallback={null}>
+        <PageEditor
+          pageId={editingPageId}
+          onClose={() => setEditingPageId(null)}
+        />
+      </ErrorBoundary>
 
       {/* Toast notifications */}
       <ToastContainer toasts={toasts} onRemove={removeToast} />

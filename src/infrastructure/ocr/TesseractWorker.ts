@@ -1,10 +1,10 @@
-import { createWorker } from 'tesseract.js';
+import { createWorker, type Worker, type WorkerOptions } from 'tesseract.js';
 
 export class TesseractWorker {
-  private worker: any = null;
-  private initializingPromise: Promise<any> | null = null;
+  private worker: Worker | null = null;
+  private initializingPromise: Promise<Worker> | null = null;
 
-  private async getWorker(): Promise<any> {
+  private async getWorker(): Promise<Worker> {
     if (this.worker) {
       return this.worker;
     }
@@ -19,7 +19,7 @@ export class TesseractWorker {
 
         const isExtension = typeof chrome !== 'undefined' && chrome.runtime?.getURL;
 
-        const options: Record<string, any> = {
+        const options: Partial<WorkerOptions> & { gzip?: boolean } = {
           cacheMethod: 'none',
           gzip: false,
           workerBlobURL: false,
@@ -37,14 +37,25 @@ export class TesseractWorker {
         console.log('[TesseractWorker] Creating worker with options:', options);
         // Create worker for English language
         const worker = await createWorker('eng', 1, options);
+
+        // preserve_interword_spaces stops Tesseract collapsing runs of spaces,
+        // which improves word segmentation / box tightness on UI screenshots.
+        try {
+          await worker.setParameters({ preserve_interword_spaces: '1' });
+        } catch (paramErr) {
+          console.warn('[TesseractWorker] setParameters failed (continuing with defaults):', paramErr);
+        }
+
         this.worker = worker;
         this.initializingPromise = null;
         console.log('[TesseractWorker] Tesseract worker initialized successfully.');
         return worker;
       } catch (err: unknown) {
         this.initializingPromise = null;
-        const msg = err instanceof Error ? err.message : String(err);
-        throw new Error(`Tesseract initialization failed: ${msg}`);
+        const msg = err instanceof Error
+          ? (err.message || String(err))
+          : (err != null ? String(err) : 'unknown initialization error');
+        throw new Error(`Tesseract initialization failed: ${msg}`, { cause: err });
       }
     })();
 
@@ -70,32 +81,59 @@ export class TesseractWorker {
 
     try {
       const worker = await this.getWorker();
-      console.log('[TesseractWorker] Running text recognition...');
-      const result = await worker.recognize(dataUrl);
+      console.log('[TesseractWorker] Running text recognition with blocks enabled...');
+      const result = await worker.recognize(dataUrl, {}, { blocks: true, text: true });
       console.log('[TesseractWorker] Text recognition complete.');
 
-      const { text, confidence, words } = result.data;
+      const text = result.data?.text || '';
+      const confidence = result.data?.confidence || 0;
 
-      // Extract and map word level details
-      const mappedWords = (words || []).map((w: any) => ({
-        text: w.text || '',
-        confidence: w.confidence || 0,
-        bbox: {
-          x0: w.bbox?.x0 || 0,
-          y0: w.bbox?.y0 || 0,
-          x1: w.bbox?.x1 || 0,
-          y1: w.bbox?.y1 || 0
+      // Extract and map word level details from blocks hierarchy
+      const mappedWords: Array<{
+        text: string;
+        confidence: number;
+        bbox: { x0: number; y0: number; x1: number; y1: number };
+      }> = [];
+
+      if (Array.isArray(result.data?.blocks)) {
+        for (const block of result.data.blocks) {
+          for (const paragraph of (block.paragraphs || [])) {
+            for (const line of (paragraph.lines || [])) {
+              for (const word of (line.words || [])) {
+                if (word && word.text && word.bbox) {
+                  const cleanText = String(word.text).trim();
+                  if (cleanText) {
+                    mappedWords.push({
+                      text: cleanText,
+                      confidence: typeof word.confidence === 'number' ? word.confidence : 0,
+                      bbox: {
+                        x0: word.bbox.x0 || 0,
+                        y0: word.bbox.y0 || 0,
+                        x1: word.bbox.x1 || 0,
+                        y1: word.bbox.y1 || 0,
+                      },
+                    });
+                  }
+                }
+              }
+            }
+          }
         }
-      }));
+      }
+
+
+      console.log(`[TesseractWorker] Extracted ${mappedWords.length} words with bounding boxes.`);
 
       return {
-        text: text || '',
-        confidence: confidence || 0,
+        text,
+        confidence,
         words: mappedWords
       };
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      throw new Error(`Tesseract recognition failed: ${msg}`);
+      const msg = err instanceof Error
+        ? (err.message || String(err))
+        : (err != null ? String(err) : 'unknown recognition error');
+      throw new Error(`Tesseract recognition failed: ${msg}`, { cause: err });
     }
   }
 

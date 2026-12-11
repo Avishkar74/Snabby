@@ -69,12 +69,27 @@ IndexedDB
 │
 ├── Sessions
 │
-├── Captures
+├── Captures  ← physical store; also backing the new Page domain model
 │
 ├── Image Assets
 │
 └── OCR Results
 ```
+
+> **Architecture state (Tasks 2.x):** Snabby is transitioning from a `Session → Capture[]` model toward a `Session → Page[]` model. The physical IndexedDB store remains named `captures` — no rename has occurred and none is planned for this milestone.
+>
+> **DB_VERSION is now 2.** The v1 → v2 upgrade in `DatabaseManager.onupgradeneeded` backfills four new Page fields onto every existing capture record:
+>
+> | Field | Legacy default |
+> | :--- | :--- |
+> | `type` | `'SCREENSHOT'` |
+> | `renderedImageId` | value of `imageId` |
+> | `annotationData` | `null` |
+> | `version` | `1` |
+>
+> Existing fields (`id`, `sessionId`, `imageId`, `order`, `source`, `createdAt`, `processingStatus`, `errorDetails`) are preserved exactly. New field values are applied only when the field is absent — already-present values are never overwritten.
+>
+> `PageMapper.toDomain()` retains its defensive fallbacks for any record that did not go through migration (partial failure, external writes, test fixtures).
 
 Conceptually:
 
@@ -2283,3 +2298,30 @@ These entities map directly to the finalized database schemas implemented in `Da
 
 > **IndexedDB is the durable backbone of Snabby v1: sessions, captures, screenshot data, and OCR results survive independently of React and extension-runtime lifecycles, while repositories isolate the rest of the application from IndexedDB's implementation details.**
 
+
+
+## ARCHITECTURE UPDATE: Page Migration & Annotation Storage (DB Version 2)
+
+- **Physical Store**: The physical IndexedDB object store remains named `captures` for schema compatibility, while the domain layer uses `Page`.
+- **Schema Version**: Upgraded to DB Version 2 (`snabby-db`).
+- **Page Schema Fields**:
+  - `type`: `SCREENSHOT` | `CUSTOM`
+  - `imageId`: String ID of raw screenshot `ImageAsset` in `images` store.
+  - `renderedImageId`: String ID of flattened composited `ImageAsset` in `images` store.
+  - `annotationData`: Excalidraw element JSON string (or `null` if un-annotated).
+  - `version`: Version counter incremented on every annotation save.
+- **Image Lifecycle & Cleanup Rules**:
+  - Raw screenshots are stored in `images` (`page.imageId`) and are **never deleted** during editing.
+  - Rendered annotated images are stored in `images` under a new `ImageId` (`page.renderedImageId`).
+  - When re-saving annotations for a page, `SavePageAnnotations` deletes the previous `renderedImageId` `ImageAsset` from IndexedDB if `effectiveRenderedImageId !== page.imageId`, preventing orphan image records.
+  - **Local Editor Images**: When a user adds local image files in the editor, they are persisted as separate `ImageAsset` records in `images` (with IDs corresponding to Excalidraw file IDs). Unreferenced image assets are cleaned up on annotation save and capture deletion.
+- **OCR Results Store (`ocrResults`)**:
+  - `OCRResult` records remain keyed by `captureId` (`page.id`).
+  - Each `OCRResult` includes `processedImageId?: string`, recording the exact `ImageAsset.id` from which text and bounding boxes were extracted.
+  - For unedited screenshots: `processedImageId === page.imageId`.
+  - For edited pages: `processedImageId === page.renderedImageId`.
+  - Persistence-time validation ensures stale OCR from superseded jobs is never written to `ocrResults`.
+- **Infrastructure Services**:
+  - `IndexedDBPageRepository`: Manages CRUD for `Page` domain entities.
+  - `IndexedDBPagePersistenceService`: Handles multi-store transaction setup.
+  - `PageMapper`: Maps between `Page` domain instances and raw IndexedDB record schemas.

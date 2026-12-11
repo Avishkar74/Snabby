@@ -327,7 +327,7 @@ The card should receive data through props rather than querying IndexedDB itself
 
 ---
 
-# 11. Capture Preview
+# 11. Capture Preview & Selectable OCR Text Layer
 
 When the user opens a capture:
 
@@ -336,14 +336,25 @@ Capture Card
      ↓
 Select Capture
      ↓
-React State
+React State (selectedCapture)
      ↓
-Preview / Lightbox
+LightboxPreview Modal
+     ↓
+Fetch OCR Result (`GET_PAGE_OCR`)
+     ↓
+Version Check (`ocrResult.processedImageId === page.effectiveRenderedImageId`)
+     ↓
+Measure Rendered `<img>` (`ResizeObserver` / `getBoundingClientRect`)
+     ↓
+OCRTextOverlay (Scaled Word Spans, transparent text + selection highlight)
 ```
 
-The preview is a UI concern.
-
-The underlying image remains stored independently.
+### Preview Features
+1. **Full-Screen Lightbox**: Centers the screenshot preview with backdrop dismiss (`ESC` key or backdrop click) and keyboard navigation (`Left` / `Right` arrows).
+2. **Selectable OCR Overlay**: Positions an invisible layer of text spans over the rendered screenshot. Each span matches an OCR word's visual bounding box scaled from original image space to viewport coordinates.
+3. **Interactive Text Selection**: Users can click, drag, and copy text directly from the preview image with standard OS keybindings (`Ctrl+C` / `Cmd+C`).
+4. **Version Contract**: The overlay automatically hides if the page has been edited and fresh OCR is still processing, preventing mismatched overlays.
+5. **Background Auto-Healing**: If the capture had legacy OCR without word bounding boxes, `GET_PAGE_OCR` triggers background OCR backfill and updates the overlay upon `OCR_COMPLETED`.
 
 ---
 
@@ -858,7 +869,8 @@ The following are explicitly implemented and supported in current v1:
 ✓ Single active session per browser profile
 ✓ Multiple captures with order tracking
 ✓ Capture previews & thumbnail grid
-✓ Lightbox preview with keyboard navigation (Arrows / Esc)
+✓ Lightbox preview with keyboard navigation (Arrows / Esc / E), prominent Edit button, strict OCR freshness enforcement, and auto-refresh on OCR_COMPLETED
+✓ Selectable OCR overlay with transparent text, native selection highlights, and ResizeObserver auto-alignment
 ✓ Capture deletion
 ✓ Session deletion / termination
 ✓ PDF generation (pdf-lib, 1:1 image sizing with 10pt border)
@@ -867,6 +879,9 @@ The following are explicitly implemented and supported in current v1:
 ✓ OCR processing (Tesseract.js in Offscreen Document)
 ✓ OCR completion/failure real-time badge updates
 ✓ OCR pending decision modal (Export now vs Wait for OCR vs Cancel)
+✓ Page vector editing & annotation modal (Excalidraw inside Shadow DOM)
+✓ Bounded image rendering & side panel thumbnail auto-refresh
+✓ Non-blocking annotation saving with asynchronous background OCR
 ✓ Shadow DOM CSS isolation (#wsn-root)
 ✓ Floating draggable mascot button
 ✓ Right-side sliding panel
@@ -886,16 +901,18 @@ Not part of v1 (displayed options disabled or omitted):
 | Component / Hook | File Path | Responsibility | Boundary / Dependencies |
 | :--- | :--- | :--- | :--- |
 | **Mounting Root** | `src/main.tsx` | Injects `#wsn-root`, creates open Shadow DOM, injects `App.css`, creates root React container, initializes `ChromeMessageBus`. | DOM, React, `ChromeMessageBus` |
-| **Main App Container** | `src/app/App.tsx` | Hosts mascot SVG logo with eye-tracking & blink animation, coordinates active/new session view switching, lightbox, and toast container. | `useSession`, `useCaptures`, `usePdfExporter`, `MessageBusContext` |
+| **Main App Container** | `src/app/App.tsx` | Hosts mascot SVG logo, coordinates active/new session view switching, lightbox, PageEditor modal, and toast container. Synchronizes `selectedCapture` with updated session captures. | `useSession`, `useCaptures`, `usePdfExporter`, `MessageBusContext` |
 | **Message Context** | `src/app/providers/MessageBusContext.tsx` | Supplies `MessageBus` implementation via React context. | React Context, `MessageBus` |
 | **Session Hook** | `src/features/session/hooks/useSession.ts` | Dispatches `START_SESSION`, `CONFIRM_OVERWRITE`, `END_SESSION`, `SET_CAPTURE_MODE`, queries `GET_SESSION`, listens for `SESSION_UPDATED`. | `useMessageBus` |
-| **Captures Hook** | `src/features/capture/hooks/useCaptures.ts` | Queries `GET_ALL_THUMBNAILS`, manages thumbnail list, sends `DELETE_CAPTURE`, listens for `CAPTURE_COMPLETE`, `OCR_COMPLETED`, `OCR_FAILED`. | `useMessageBus` |
+| **Captures Hook** | `src/features/capture/hooks/useCaptures.ts` | Queries `GET_ALL_THUMBNAILS`, manages thumbnail list with `effectiveRenderedImageId`, sends `DELETE_CAPTURE`, listens for `CAPTURE_COMPLETE`, `OCR_COMPLETED`, `OCR_FAILED`, `SESSION_UPDATED`. | `useMessageBus` |
 | **PDF Exporter Hook** | `src/features/pdf/hooks/usePdfExporter.ts` | Dispatches `CHECK_OCR_STATUS` and `EXPORT_PDF` (with `skipPendingOcr` flag), manages export state (`idle`, `generating`, `completed`, `failed`). | `useMessageBus` |
 | **Floating Mascot** | `src/features/capture/components/FloatingMascot.tsx` | Draggable mascot face widget fixed to viewport, toggles side panel on click. | React, DOM mouse events |
-| **Active Session View** | `src/features/session/components/ActiveSessionView.tsx` | Renders session header, capture count, mode toggle, scrollable thumbnail grid, and bottom "Download PDF" button with OCR decision modal. | `CaptureCard`, `DecisionModal` |
+| **Active Session View** | `src/features/session/components/ActiveSessionView.tsx` | Renders session header, capture count, mode toggle, scrollable thumbnail grid, edit buttons, and bottom "Download PDF" button. | `CaptureCard`, `DecisionModal` |
 | **New Session View** | `src/features/session/components/NewSessionView.tsx` | Renders session name input, mode selection cards (Full Screen vs Crop Region), and "Start Capture Session" button. | React |
-| **Capture Card** | `src/features/capture/components/CaptureCard.tsx` | Thumbnail card with order badge, OCR status pill (`PROCESSING`, `COMPLETED`, `FAILED`), delete button, and lightbox click handler. | React |
-| **Lightbox Preview** | `src/features/capture/components/LightboxPreview.tsx` | Full-screen image lightbox modal with backdrop dismiss and keyboard navigation. | React, DOM keyboard events |
+| **Capture Card** | `src/features/capture/components/CaptureCard.tsx` | Thumbnail card with order badge, edit button (`onEditCapture`), delete button, and lightbox click handler. | React |
+| **Lightbox Preview** | `src/features/capture/components/LightboxPreview.tsx` | Full-screen image lightbox modal with prominent blue Edit button in header control group, backdrop dismiss, and keyboard navigation (Arrows / Esc / E). Queries `GET_PAGE_OCR`, validates OCR freshness against `activeRenderedImageId`, auto-refreshes on `OCR_COMPLETED` and `SESSION_UPDATED`, and measures rendered image bounds via `ResizeObserver`. | React, DOM keyboard events, `useMessageBus` |
+| **OCR Text Overlay** | `src/features/capture/components/OCRTextOverlay.tsx` | Scales OCR word bounding boxes to rendered image viewport and renders transparent selectable spans with native text selection highlight. | React |
+| **Page Editor Modal** | `src/features/page-editor/components/PageEditor.tsx` | Full-screen modal overlay hosting Excalidraw canvas. Performs scene initialization (`useMemo`), debounced auto-save, overlay event containment, and ESC shortcut. On save, triggers non-blocking image persistence and background OCR. | Excalidraw, `renderBoundedPageImage`, `useMessageBus` |
 
 ---
 

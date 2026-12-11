@@ -9,13 +9,11 @@ function assert(condition: boolean, message: string) {
 
 // Global mock of Chrome Runtime API
 const listeners: Array<(message: any, sender: any, sendResponse: (response: any) => void) => boolean | void> = [];
-let lastSentMessage: any = null;
 let shouldRuntimeFail = false;
 
 (globalThis as any).chrome = {
   runtime: {
     sendMessage: async (message: any) => {
-      lastSentMessage = message;
       if (shouldRuntimeFail) {
         throw new Error('Chrome runtime disconnected');
       }
