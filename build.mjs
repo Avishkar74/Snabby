@@ -68,19 +68,36 @@ async function runBuild() {
     content = content.replace(/addEventListener\(\s*[`'"]unload[`'"]/g, 'addEventListener("pagehide"');
     content = content.replace(/removeEventListener\(\s*[`'"]unload[`'"]/g, 'removeEventListener("pagehide"');
 
+    // These patches target minified Excalidraw code, whose identifiers change between
+    // builds/dependency updates. Match identifiers generically and fail the build if a
+    // patch stops matching, instead of silently shipping an unpatched bundle.
+    const mustPatch = (re, replacement, label) => {
+      const before = content;
+      content = content.replace(re, replacement);
+      if (content === before) throw new Error(`build.mjs: Excalidraw patch "${label}" no longer matches popup.js`);
+    };
+
     // Retarget Excalidraw global document clipboard listeners (paste, cut, copy) to container
     // This prevents Excalidraw from intercepting user clipboard events on host pages (e.g. Google Forms, GitHub)
-    content = content.replace(/Wl\(document,([`'"]paste[`'"],this\.pasteFromClipboard)/g, 'Wl(this.excalidrawContainerRef?.current||document,$1');
-    content = content.replace(/Wl\(document,([`'"]cut[`'"],this\.onCut)/g, 'Wl(this.excalidrawContainerRef?.current||document,$1');
-    content = content.replace(/Wl\(document,([`'"]copy[`'"],this\.onCopy)/g, 'Wl(this.excalidrawContainerRef?.current||document,$1');
+    for (const [evt, handler] of [['paste', 'pasteFromClipboard'], ['cut', 'onCut'], ['copy', 'onCopy']]) {
+      mustPatch(
+        new RegExp(`([\\w$]+)\\(document,([\`'"]${evt}[\`'"],this\\.${handler})`, 'g'),
+        '$1(this.excalidrawContainerRef?.current||document,$2',
+        `${evt} listener scoping`,
+      );
+    }
 
     // Guard textEditor focus & selection operations against DOMExceptions on detached elements during unmount/close
-    content = content.replace(/n\|\|f\.focus\(\)/g, 'n||(f.isConnected?f.focus():null)');
-    content = content.replace(/n\.removeAllRanges\(\)/g, '(function(){try{n.removeAllRanges()}catch{}})()');
+    mustPatch(/n\|\|f\.focus\(\)/g, 'n||(f.isConnected?f.focus():null)', 'text editor focus guard');
+    mustPatch(/n\.removeAllRanges\(\)/g, '(function(){try{n.removeAllRanges()}catch{}})()', 'removeAllRanges guard');
 
-    // Defend clipboard parsing (Tue & Eue) so unexpected clipboard payloads never throw uncaught errors
-    content = content.replace(/n\.value\.every\(([^)]*)\)\?/g, '(Array.isArray(n.value)&&n.value.every($1))?');
-    content = content.replace(/Eue=async\(([^)]*)\)=>\{let n=await Tue\(e,t\);/g, 'Eue=async($1)=>{let n;try{n=await Tue(e,t);}catch{return{type:"text",value:""}}');
+    // Defend clipboard parsing so unexpected clipboard payloads never throw uncaught errors
+    mustPatch(/n\.value\.every\(([^)]*)\)\?/g, '(Array.isArray(n.value)&&n.value.every($1))?', 'clipboard array check');
+    mustPatch(
+      /([\w$]+)=async\(([^)]*)\)=>\{let n=await ([\w$]+)\(e,t\);(?=if\(n\.type===[`'"]mixedContent)/g,
+      '$1=async($2)=>{let n;try{n=await $3(e,t);}catch{return{type:"text",value:""}}',
+      'clipboard parse try/catch',
+    );
 
     // Replace file picker AbortError/DOMException error logging with console.warn
     // Chrome extension runtime records console.error() as a fatal extension error in chrome://extensions.

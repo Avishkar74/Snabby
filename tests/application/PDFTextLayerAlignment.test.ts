@@ -1,3 +1,4 @@
+import { describe, it } from 'vitest';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import {
   CoordinateMapper,
@@ -270,18 +271,9 @@ async function testOCRFreshnessScenarios(): Promise<void> {
   console.log('✓ Test 4: OCR freshness validation (fresh, zero-word, stale, processing, failed) - PASS');
 }
 
-// Execute all test suites
-async function run() {
-  try {
-    test2DRectangleMapping();
-    await testFontPlacementMetrics();
-    testResolveEffectiveImageId();
-    await testOCRFreshnessScenarios();
-    console.log('\nAll PDF OCR Text Layer Alignment & Freshness tests passed successfully!');
-  } catch (e: any) {
-    console.error('Test failed:', e);
-    process.exit(1);
-  }
-}
-
-run();
+describe('PDFTextLayerAlignment', () => {
+  it('maps 2D rectangles', test2DRectangleMapping);
+  it('places fonts with correct metrics', testFontPlacementMetrics);
+  it('resolves the effective image id', testResolveEffectiveImageId);
+  it('handles OCR freshness scenarios', testOCRFreshnessScenarios);
+});

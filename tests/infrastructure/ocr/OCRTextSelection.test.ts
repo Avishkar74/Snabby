@@ -1,3 +1,4 @@
+import { describe, it } from 'vitest';
 import { TesseractWorker } from '../../../src/infrastructure/ocr/TesseractWorker.ts';
 import { TesseractOCRAdapter } from '../../../src/infrastructure/ocr/TesseractOCRAdapter.ts';
 import { ChromeMessageBus } from '../../../src/infrastructure/messaging/ChromeMessageBus.ts';
@@ -99,7 +100,8 @@ async function runTests() {
   console.log('✓ Test 2: TesseractOCRAdapter maps words into domain OCRResult with valid dimensions - PASS');
 
   console.log('All OCR Text Selection unit tests passed successfully!');
-  process.exit(0);
 }
 
-runTests();
+describe('OCRTextSelection', () => {
+  it('extracts word bounding boxes through the worker and adapter', runTests, 60_000);
+});

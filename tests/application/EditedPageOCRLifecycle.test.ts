@@ -1,3 +1,4 @@
+import { describe, it } from 'vitest';
 import { Page } from '../../src/domain/page/Page.ts';
 import { PageType, PageSource, ProcessingStatus } from '../../src/domain/page/page.types.ts';
 import { RunOCR } from '../../src/application/ocr/RunOCR.ts';
@@ -424,7 +425,6 @@ async function runTests() {
   console.log('All Edited Page OCR Lifecycle & Concurrency tests passed successfully!');
 }
 
-runTests().catch((err) => {
-  console.error('Test suite failed:', err);
-  process.exit(1);
+describe('EditedPageOCRLifecycle', () => {
+  it('runs the edited-page OCR lifecycle and concurrency scenarios', runTests);
 });

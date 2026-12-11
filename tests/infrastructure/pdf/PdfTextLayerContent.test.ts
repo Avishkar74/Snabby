@@ -1,3 +1,4 @@
+import { describe, it } from 'vitest';
 import assert from 'node:assert';
 import zlib from 'node:zlib';
 import fs from 'node:fs';
@@ -182,7 +183,6 @@ async function run() {
   console.log('\nAll PDF invisible text-layer content-stream tests passed successfully!');
 }
 
-run().catch((e) => {
-  console.error('Test failed:', e);
-  process.exit(1);
+describe('PdfTextLayerContent', () => {
+  it('writes an invisible, correctly ordered text layer', run);
 });

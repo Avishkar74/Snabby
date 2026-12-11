@@ -25,3 +25,4 @@ dist-ssr
 *.sw?
 Snabbycropped
 scratch/
+.intent-refiner/
