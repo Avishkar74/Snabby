@@ -67,16 +67,44 @@ export class RunOCR {
     return jobPromise;
   }
 
+  /**
+   * True while the stored page still exists and still shows `imageId`.
+   * Jobs run serially, so by the time one runs (or finishes) the page may have
+   * been edited or deleted; such a job must not write anything.
+   */
+  private async isCurrent(pageId: Page['id'], imageId: ImageAsset['id']): Promise<boolean> {
+    if (!this.pageRepository) return true;
+    const fresh = await this.pageRepository.findById(pageId);
+    if (!fresh) return false;
+    const effectiveId = fresh.effectiveRenderedImageId ?? fresh.renderedImageId ?? fresh.imageId;
+    return !effectiveId || effectiveId === imageId;
+  }
+
+  /**
+   * Updates the status on the freshly read page (never on the job's input snapshot,
+   * which would revert edits made since the job was queued). Skips superseded pages.
+   */
+  private async saveStatusIfCurrent(
+    pageId: Page['id'],
+    imageId: ImageAsset['id'],
+    status: ProcessingStatus,
+    errorDetails?: string
+  ): Promise<void> {
+    if (!this.pageRepository) return;
+    const fresh = await this.pageRepository.findById(pageId);
+    if (!fresh) return;
+    const effectiveId = fresh.effectiveRenderedImageId ?? fresh.renderedImageId ?? fresh.imageId;
+    if (effectiveId && effectiveId !== imageId) return;
+    await this.pageRepository.save(fresh.updateStatus(status, errorDetails));
+  }
+
   private async executeInternal(input: RunOCRInput): Promise<OCRResult> {
-    let currentPage = (input.page || input.capture) as Page;
+    const pageId = ((input.page || input.capture) as Page).id;
     const processedImageId = input.image.id;
 
     // 1. Transition Page.status to PROCESSING
     try {
-      currentPage = currentPage.updateStatus(ProcessingStatus.PROCESSING);
-      if (this.pageRepository) {
-        await this.pageRepository.save(currentPage);
-      }
+      await this.saveStatusIfCurrent(pageId, processedImageId, ProcessingStatus.PROCESSING);
     } catch (e) {
       console.warn('[RunOCR] Failed to update page status to PROCESSING:', e);
     }
@@ -85,36 +113,8 @@ export class RunOCR {
       // 2. Perform OCR text recognition
       const serviceResult = await this.ocrService.process(input.image);
 
-      // Freshness check at persistence time:
-      // Re-read page from pageRepository to verify whether the page was updated while OCR was in flight.
-      if (this.pageRepository) {
-        const freshPage = await this.pageRepository.findById(currentPage.id);
-        if (freshPage) {
-          const freshEffectiveId =
-            freshPage.effectiveRenderedImageId ?? freshPage.renderedImageId ?? freshPage.imageId;
-          if (freshEffectiveId && freshEffectiveId !== processedImageId) {
-            console.warn(
-              `[RunOCR] Discarding outdated OCR result for page ${currentPage.id}: image ${processedImageId} superseded by ${freshEffectiveId}`
-            );
-            // Return an unpersisted result tagged with the processedImageId so callers know it finished for that image,
-            // but do NOT overwrite OCRRepository or transition Page.status to COMPLETED.
-            return new OCRResult({
-              captureId: currentPage.id,
-              status: OCRStatus.COMPLETED,
-              fullText: serviceResult.fullText,
-              words: serviceResult.words,
-              imageWidth: serviceResult.imageWidth,
-              imageHeight: serviceResult.imageHeight,
-              errorDetails: serviceResult.errorDetails,
-              processedImageId,
-            });
-          }
-        }
-      }
-
-      // 3. Map and save OCRResult in OCRRepository
       const ocrResult = new OCRResult({
-        captureId: currentPage.id,
+        captureId: pageId,
         status: serviceResult.status,
         fullText: serviceResult.fullText,
         words: serviceResult.words,
@@ -124,43 +124,44 @@ export class RunOCR {
         processedImageId,
       });
 
+      // Freshness check at persistence time: the page may have been edited or deleted
+      // while OCR was in flight. Return the result tagged with processedImageId so callers
+      // know it finished for that image, but persist nothing.
+      if (!(await this.isCurrent(pageId, processedImageId))) {
+        console.warn(
+          `[RunOCR] Discarding outdated OCR result for page ${pageId}: image ${processedImageId} is no longer current`
+        );
+        return ocrResult;
+      }
+
+      // 3. Save OCRResult in OCRRepository
       await this.ocrRepository.save(ocrResult);
 
       // 4. Transition Page.status to COMPLETED or FAILED based on OCR result
       const finalStatus = serviceResult.status === OCRStatus.COMPLETED
         ? ProcessingStatus.COMPLETED
         : ProcessingStatus.FAILED;
-
-      currentPage = currentPage.updateStatus(finalStatus, serviceResult.errorDetails);
-      if (this.pageRepository) {
-        await this.pageRepository.save(currentPage);
-      }
+      await this.saveStatusIfCurrent(pageId, processedImageId, finalStatus, serviceResult.errorDetails);
 
       return ocrResult;
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : String(err);
 
-      // Re-read page to check if it was superseded before marking FAILED
-      if (this.pageRepository) {
-        try {
-          const freshPage = await this.pageRepository.findById(currentPage.id);
-          const freshEffectiveId =
-            freshPage?.effectiveRenderedImageId ?? freshPage?.renderedImageId ?? freshPage?.imageId;
-          if (freshEffectiveId && freshEffectiveId !== processedImageId) {
-            console.warn(`[RunOCR] Discarding failed OCR for superseded page ${currentPage.id}`);
-            throw err;
-          }
-        } catch {
-          // ignore
-        }
+      // A failure for a superseded or deleted page must not overwrite newer state.
+      let current = true;
+      try {
+        current = await this.isCurrent(pageId, processedImageId);
+      } catch {
+        // If the page cannot be read, fall through and record the failure.
+      }
+      if (!current) {
+        console.warn(`[RunOCR] Discarding failed OCR for superseded page ${pageId}`);
+        throw err;
       }
 
       // 5. On failure: transition Page.status to FAILED
       try {
-        currentPage = currentPage.updateStatus(ProcessingStatus.FAILED, errorMsg);
-        if (this.pageRepository) {
-          await this.pageRepository.save(currentPage);
-        }
+        await this.saveStatusIfCurrent(pageId, processedImageId, ProcessingStatus.FAILED, errorMsg);
       } catch (e) {
         console.warn('[RunOCR] Failed to update page status to FAILED:', e);
       }
@@ -168,7 +169,7 @@ export class RunOCR {
       // 6. Save a failed OCRResult in OCRRepository for consistency
       try {
         const failedOcrResult = new OCRResult({
-          captureId: currentPage.id,
+          captureId: pageId,
           status: OCRStatus.FAILED,
           fullText: '',
           words: [],
