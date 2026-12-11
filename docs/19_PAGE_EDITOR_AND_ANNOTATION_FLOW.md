@@ -269,6 +269,7 @@ Snabby enforces a strict **version-aware OCR lifecycle** ensuring that OCR alway
      Outdated OCR A result is discarded (suppresses OCR_COMPLETED broadcast)
      ```
    - Slow out-of-order completions never overwrite OCR for newer rendered images.
+   - **No stale page writes**: jobs queue behind each other, so a job's input page can be several edits old when it runs. Status updates are applied to the freshly read page and skipped when the page no longer shows the job's image or was deleted. A queued job can therefore never revert the page to an older `renderedImageId` / `annotationData` (whose rendered image `SavePageAnnotations` has already deleted).
 
 ---
 

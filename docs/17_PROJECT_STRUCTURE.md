@@ -663,6 +663,8 @@ tests/infrastructure/ocr/
 
 This makes it clear which layer is being tested.
 
+In practice today the suite lives in `tests/application/` and `tests/infrastructure/{indexeddb,messaging,ocr,pdf}/`. Every file is a Vitest suite (`*.test.ts`, config in `vitest.config.ts`, Node environment) run by `npm test` and in CI. A file must register its checks with `describe`/`it`: top-level assertions or a self-invoked `runAll()` are not counted, and a defined-but-uncalled test function silently stops running. Test doubles may use `any` (ESLint allows it under `tests/`); `src/` may not.
+
 ---
 
 # 25. Test Categories

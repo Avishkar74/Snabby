@@ -150,7 +150,7 @@ Normalized OCRResult → IndexedDB
                               ↓
 ┌──────────────────────────────────────────────────────────────┐
 │     RunOCR — Serial Queue (one job at a time)                 │
-│     - Transitions Page.status → PROCESSING, saves to DB      │
+│     - Re-reads the page; PROCESSING only if still current    │
 └─────────────────────────────┬────────────────────────────────┘
                               ↓
 ┌──────────────────────────────────────────────────────────────┐
@@ -1295,6 +1295,8 @@ Capture 1 OCR → finishes
 
 No two OCR operations run concurrently inside Tesseract. However, **captures are persisted immediately and independently of the OCR queue** — the queue only serializes the recognition step.
 
+Because jobs wait in the queue, the page a job was queued with can be out of date by the time it runs. `RunOCR` therefore never saves that input snapshot. Every status write (`PROCESSING`, `COMPLETED`, `FAILED`) re-reads the page and applies the status to the stored version, and only while the page still exists and its `effectiveRenderedImageId` equals the image being OCR'd. Otherwise the job persists nothing: no OCR result, no status. This stops a late job from reverting a newer edit (its `renderedImageId` / `annotationData`) or re-creating a page deleted while OCR was running. Covered by `tests/application/RunOCRStaleSnapshot.test.ts`.
+
 ---
 
 # 44.5. Fire-and-Forget OCR Dispatch
@@ -2418,7 +2420,7 @@ The pipeline is: filter degenerate boxes → **segment into layout regions** →
 
 Both consumers use this one module, so their geometry cannot drift:
 - `PdfLibPDFService.drawOcrTextLayer` — invisible (`3 Tr`) PDF text, per-word `Tm` + `Tz`, region-ordered.
-- `OCRTextOverlay` — one `<div class="wsn-ocr-region">` per region (reading order) with transparent DOM spans inside, per-word `transform: scaleX()`. Each span's `line-height` is set to the measured **line pitch** so the selection highlight fills the line box like native text instead of being a thin band. The overlay and region wrappers are `pointer-events: none`; only the word spans capture events, so bare image areas under the layer stay clickable. Column-scoped DOM order is what keeps drag-selection inside a single column.
+- `OCRTextOverlay` — one `<div class="wsn-ocr-region">` per region (reading order) with transparent DOM spans inside, per-word `transform: scaleX()`. Each span's `line-height` is set to the measured **line pitch** so the selection highlight fills the line box like native text instead of being a thin band. The overlay and its region wrappers capture pointer events (`pointer-events: auto`), so a drag that crosses the gaps between words keeps hit-testing inside the text layer. With `none`, the gap fell through to the image wrapper and the selection jumped to unrelated page text. Gaps deliberately do **not** `preventDefault()` on `mousedown`: that would stop a selection from starting in a gap and stop a click in a gap from clearing the selection. Column-scoped DOM order is what keeps drag-selection inside a single column.
 
 ---
 

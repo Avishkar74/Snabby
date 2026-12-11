@@ -597,7 +597,7 @@ Find captures
 Delete Session
 ```
 
-This is a multi-store operation.
+This is a multi-store operation, done in one `readwrite` transaction over `sessions`, `captures`, `images` and `ocrResults`. For each page it deletes the original image, the rendered (annotated) image and every image inserted in the page editor (the `fileId`s of `image` elements in `annotationData`, excluding the page's own `img_<pageId>` background reference).
 
 ---
 

@@ -16,6 +16,8 @@ https://github.com/user-attachments/assets/d35394a7-c694-425a-927e-397b1afd7092
 - **Keyboard Shortcuts**: Immediately trigger screenshot captures using `Ctrl + Shift + S`.
 - **100% Offline OCR**: Extracts text from captures using Tesseract.js inside a dedicated Chrome Offscreen Document. Bounding boxes are mapped to word level.
 - **Selectable PDF Output**: Generates PDFs with searchable, selectable, and invisible text layers mapped exactly over the visual screenshot layers.
+- **Selectable Text in Preview**: The lightbox preview overlays the same column-aware OCR text layer as the PDF, so text can be drag-selected and copied straight from a capture.
+- **Page Editor & Annotations**: Annotate any page (or insert a blank page) with an embedded Excalidraw editor: shapes, arrows, text and inserted images. Edits autosave, and OCR re-runs on the annotated image so added text is searchable too.
 - **Isolated Presentation**: React UI mounts inside a Shadow DOM (`#wsn-root`) to guarantee zero style collision with parent web pages.
 
 ---
@@ -24,7 +26,7 @@ https://github.com/user-attachments/assets/d35394a7-c694-425a-927e-397b1afd7092
 
 ```text
 ├── dist/                      # Final production build outputs
-├── docs/                      # Technical specification documentation (01 - 18)
+├── docs/                      # Technical specification documentation (01 - 19)
 ├── public/                    # Static extension assets (icons, SVGs)
 ├── src/                       # Extension source code
 │   ├── app/                   # React mounting and context provider logic
@@ -33,7 +35,7 @@ https://github.com/user-attachments/assets/d35394a7-c694-425a-927e-397b1afd7092
 │   ├── infrastructure/        # Adapters, Repositories, Database Service, and Messaging Bus
 │   ├── content/               # Web page content script overlay injectors
 │   └── service-worker/        # MV3 Background Service Worker coordinator
-├── tests/                     # Standard unit and integration test scripts
+├── tests/                     # Vitest unit and integration tests
 ├── manifest.json              # MV3 configuration manifest
 ├── build.mjs                  # Multi-bundle compiler pipeline script
 └── package.json               # Package configuration
@@ -47,7 +49,7 @@ To run Snabby locally in your browser for development:
 
 ### 1. Prerequisites
 Ensure you have the following installed on your machine:
-* [Node.js](https://nodejs.org/) (v18.0.0 or higher recommended)
+* [Node.js](https://nodejs.org/) v22 (what CI uses; Vite 8 needs at least v20.19)
 * [npm](https://www.npmjs.com/) (usually bundled with Node.js)
 * Google Chrome (or any Chromium-based browser like Brave, Edge, or Opera)
 
@@ -73,6 +75,15 @@ This command runs TypeScript verification (`tsc -b`) and executes Vite/Rollup (`
 4. Select the **`dist/`** folder located at the root of the project directory.
 
 Once loaded, the Snabby mascot icon will appear in your Chrome toolbar. You can click on the pin icon next to it to pin it for easy access.
+
+### 5. Test and Lint
+```bash
+npm test        # Vitest: unit + integration tests (OCR geometry, PDF text layer, OCR concurrency, storage, messaging)
+npm run lint    # ESLint
+```
+Some tests inspect the built bundle (`dist/assets/popup.js`), so run `npm run build` first. CI (`.github/workflows/ci.yml`) runs `npm ci`, build, tests and lint on every push to `main` and every pull request, and fails on any error.
+
+`build.mjs` patches a few spots in the minified Excalidraw bundle (clipboard listener scoping, focus/selection guards). If a dependency update changes the minified code so a patch no longer matches, the build fails and names the patch instead of shipping an unpatched bundle.
 
 ---
 
