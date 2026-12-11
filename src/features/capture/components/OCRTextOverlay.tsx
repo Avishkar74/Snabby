@@ -198,19 +198,23 @@ export const OCRTextOverlay: React.FC<OCRTextOverlayProps> = ({
   return (
     <div
       className="wsn-ocr-overlay"
+      // pointer-events: auto on the whole overlay keeps drag-selection hit-testing
+      // inside the text layer. With `none`, dragging over a gap between words hit
+      // the image wrapper and the selection jumped to unrelated page text.
+      // Gaps must NOT preventDefault mousedown: that blocks starting a selection
+      // in a gap and stops a click in a gap from clearing the selection.
       style={{
         position: 'absolute',
         left: `${renderedRect.left}px`,
         top: `${renderedRect.top}px`,
         width: `${renderedRect.width}px`,
         height: `${renderedRect.height}px`,
-        // The overlay itself lets clicks through to the image; only the word
-        // spans capture pointer events, so bare image areas stay interactive.
-        pointerEvents: 'none',
+        pointerEvents: 'auto',
         overflow: 'hidden',
         userSelect: 'text',
         WebkitUserSelect: 'text',
         zIndex: 5,
+        cursor: 'text',
       }}
     >
       {regions.map((region, ri) => (
@@ -223,7 +227,9 @@ export const OCRTextOverlay: React.FC<OCRTextOverlayProps> = ({
             top: `${region.topPx}px`,
             width: `${region.widthPx}px`,
             height: `${region.heightPx}px`,
-            pointerEvents: 'none',
+            // Inherit pointer-events: auto from the overlay so gaps inside a
+            // region also stay within the overlay's hit-test boundary.
+            pointerEvents: 'inherit',
             userSelect: 'text',
             WebkitUserSelect: 'text',
           }}

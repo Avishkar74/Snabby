@@ -27,6 +27,12 @@ describe('OCRTextSelectionResilience', () => {
     overlayCode.includes('horizontalScalePercent(') && overlayCode.includes('scaleX('),
     'OCRTextOverlay must horizontally fit each word to its OCR box (transform: scaleX)',
   );
+  // Verified by drag-selecting in a browser: with `none`, dragging across a gap
+  // selected unrelated page text; preventDefault on gap mousedown blocked selection.
+  assert(
+    overlayCode.includes("pointerEvents: 'auto'") && !overlayCode.includes('.preventDefault('),
+    'OCR overlay must capture pointer events itself and must not cancel mousedown in gaps',
+  );
 
   const pdfPath = path.resolve('src/infrastructure/pdf/PdfLibPDFService.ts');
   const pdfCode = fs.readFileSync(pdfPath, 'utf8');
